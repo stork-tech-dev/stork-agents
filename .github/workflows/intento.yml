@@ -28,6 +28,13 @@ jobs:
         run: |
           curl -fsSL https://claude.ai/install.sh | bash -s stable
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      # Lo exige CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, que oculta el token a los comandos del agente.
+      - name: Instalar bubblewrap
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bubblewrap socat
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          bwrap --ro-bind / / --unshare-pid --proc /proc true
       - name: Armar la tarea
         env:
           TITULO: ${{ github.event.issue.title }}
@@ -55,6 +62,10 @@ jobs:
             --allowedTools Read Edit Write Glob Grep Bash \
             --disallowedTools WebFetch WebSearch \
             > ../salida/claude.json || echo "El agente terminó con error"
+          if [ ! -s ../salida/claude.json ]; then
+            echo "::error::Claude Code no devolvió nada; revisar el registro de este paso."
+            exit 1
+          fi
       - name: Armar el parche
         working-directory: proyecto
         run: |
