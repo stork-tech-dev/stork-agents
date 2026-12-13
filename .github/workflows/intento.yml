@@ -66,6 +66,10 @@ jobs:
             echo "::error::Claude Code no devolvió nada; revisar el registro de este paso."
             exit 1
           fi
+          if jq -e '.api_error_status != null' ../salida/claude.json >/dev/null; then
+            echo "::error::$(jq -r '.result' ../salida/claude.json)"
+            exit 1
+          fi
       - name: Armar el parche
         working-directory: proyecto
         run: |
