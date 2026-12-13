@@ -1,0 +1,102 @@
+name: intento
+on:
+  workflow_call:
+    inputs:
+      intento: { type: string, required: true }
+      modelo: { type: string, required: true }
+    secrets:
+      claude_token: { required: true }
+    outputs:
+      ok:
+        value: ${{ jobs.verificar.outputs.ok }}
+
+jobs:
+  programar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ github.sha }}", path: proyecto, persist-credentials: false }
+      - uses: actions/checkout@v4
+        with: { repository: stork-tech-dev/stork-agents, path: motor, persist-credentials: false }
+      - name: Traer el intento anterior
+        if: inputs.intento == '2'
+        uses: actions/download-artifact@v4
+        with: { name: intento-1, path: anterior }
+      - name: Instalar Claude Code
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash -s stable
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Armar la tarea
+        env:
+          TITULO: ${{ github.event.issue.title }}
+          CUERPO: ${{ github.event.issue.body }}
+        run: |
+          printf 'Tarea: %s\n\n%s\n' "$TITULO" "$CUERPO" > tarea.md
+          if [ -d anterior ]; then
+            if [ -s anterior/cambio.patch ] && [ ! -f anterior/rechazado ]; then git -C proyecto apply "$PWD/anterior/cambio.patch"; fi
+            printf '\nHubo un intento anterior; si no fue rechazado, sus cambios ya están aplicados. Final del registro:\n' >> tarea.md
+            tail -n 60 anterior/tests.log >> tarea.md 2>/dev/null || true
+          fi
+      - name: Ejecutar el agente
+        working-directory: proyecto
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.claude_token }}
+          CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
+          DISABLE_AUTOUPDATER: "1"
+          MODELO: ${{ inputs.modelo }}
+        run: |
+          mkdir -p ../salida
+          claude -p "$(cat ../tarea.md)" \
+            --model "$MODELO" --max-turns 40 --output-format json \
+            --append-system-prompt "$(cat ../motor/prompt/agente.md)" \
+            --allowedTools Read Edit Write Glob Grep Bash \
+            --disallowedTools WebFetch WebSearch \
+            > ../salida/claude.json || echo "El agente terminó con error"
+      - name: Armar el parche
+        working-directory: proyecto
+        run: |
+          git add -A
+          git diff --cached --binary "$GITHUB_SHA" > ../salida/cambio.patch
+      - uses: actions/upload-artifact@v4
+        with: { name: "programado-${{ inputs.intento }}", path: salida }
+
+  verificar:
+    needs: programar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions: { contents: read }
+    outputs:
+      ok: ${{ steps.fin.outputs.ok }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ github.sha }}", path: proyecto, persist-credentials: false }
+      - uses: actions/checkout@v4
+        with: { repository: stork-tech-dev/stork-agents, path: motor, persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: "programado-${{ inputs.intento }}", path: salida }
+      - name: Aplicar y validar
+        id: validar
+        continue-on-error: true
+        working-directory: proyecto
+        run: |
+          set -o pipefail
+          test -s ../salida/cambio.patch
+          git apply --index ../salida/cambio.patch
+          git diff --cached --raw --no-renames | python3 ../motor/scripts/validar.py | tee ../salida/tests.log
+      - name: Marcar el parche rechazado
+        if: steps.validar.outcome != 'success'
+        run: touch salida/rechazado
+      - name: Tests
+        id: tests
+        if: steps.validar.outcome == 'success'
+        continue-on-error: true
+        working-directory: proyecto
+        run: |
+          set -o pipefail
+          env -u GITHUB_OUTPUT -u GITHUB_ENV -u GITHUB_PATH bash .github/stork/tests.sh 2>&1 | tee ../salida/tests.log
+      - id: fin
+        run: echo "ok=${{ steps.tests.outcome == 'success' }}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with: { name: "intento-${{ inputs.intento }}", path: salida }

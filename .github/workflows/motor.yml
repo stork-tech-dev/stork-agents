@@ -1,0 +1,111 @@
+name: motor
+on:
+  workflow_call:
+    inputs:
+      max_por_dia: { type: number, default: 6 }
+    secrets:
+      claude_token: { required: true }
+
+jobs:
+  cupo:
+    if: >-
+      contains(fromJSON('["dev","dev:sonnet"]'), github.event.label.name) &&
+      github.event.sender.login == github.repository_owner &&
+      github.event.issue.user.login == github.repository_owner
+    runs-on: ubuntu-24.04
+    permissions: { actions: read }
+    steps:
+      - name: Controlar el máximo diario
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAXIMO: ${{ inputs.max_por_dia }}
+        run: |
+          n=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow stork.yml --created ">=$(date -u +%F)" \
+              --limit 100 --json conclusion --jq '[.[] | select(.conclusion != "skipped")] | length')
+          echo "Corridas de hoy: $n de $MAXIMO"
+          [ "$n" -le "$MAXIMO" ]
+
+  primero:
+    needs: cupo
+    uses: ./.github/workflows/intento.yml
+    with:
+      intento: "1"
+      modelo: ${{ github.event.label.name == 'dev:sonnet' && 'sonnet' || 'haiku' }}
+    secrets: { claude_token: "${{ secrets.claude_token }}" }
+
+  segundo:
+    needs: primero
+    if: needs.primero.outputs.ok != 'true'
+    uses: ./.github/workflows/intento.yml
+    with:
+      intento: "2"
+      modelo: ${{ github.event.label.name == 'dev:sonnet' && 'opus' || 'sonnet' }}
+    secrets: { claude_token: "${{ secrets.claude_token }}" }
+
+  publicar:
+    needs: [primero, segundo]
+    if: >-
+      !cancelled() &&
+      (needs.primero.outputs.ok == 'true' || needs.segundo.outputs.ok == 'true')
+    runs-on: ubuntu-24.04
+    permissions: { contents: write, pull-requests: write, issues: write }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NUMERO: ${{ github.event.issue.number }}
+      N: ${{ needs.primero.outputs.ok == 'true' && '1' || '2' }}
+      MODELO: >-
+        ${{ needs.primero.outputs.ok == 'true'
+            && (github.event.label.name == 'dev:sonnet' && 'sonnet' || 'haiku')
+            || (github.event.label.name == 'dev:sonnet' && 'opus' || 'sonnet') }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ github.sha }}", path: proyecto }
+      - uses: actions/checkout@v4
+        with: { repository: stork-tech-dev/stork-agents, path: motor, persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: "intento-${{ env.N }}", path: salida }
+      # El parche se toma de antes de los tests, que podrían haber reescrito salida/.
+      - uses: actions/download-artifact@v4
+        with: { name: "programado-${{ env.N }}", path: programado }
+      - name: Publicar la rama y el PR
+        working-directory: proyecto
+        env:
+          TITULO: ${{ github.event.issue.title }}
+          BASE: ${{ github.event.repository.default_branch }}
+          LABEL: ${{ github.event.label.name }}
+        run: |
+          set -o pipefail
+          git apply --index ../programado/cambio.patch
+          git diff --cached --raw --no-renames | python3 ../motor/scripts/validar.py
+          git diff --cached --name-only > ../archivos.txt
+          python3 ../motor/scripts/informe.py ../programado/claude.json "$MODELO" ../salida/tests.log ../archivos.txt > ../pr.md
+          printf '\nCierra #%s\n' "$NUMERO" >> ../pr.md
+          rama="agent/$NUMERO"
+          git switch -c "$rama"
+          git -c user.name="stork-agent" -c user.email="stork-agent@users.noreply.github.com" \
+            commit -m "#$NUMERO $TITULO"
+          git push --force origin "$rama"
+          if [ -z "$(gh pr list --head "$rama" --json number --jq '.[].number')" ]; then
+            gh pr create --base "$BASE" --head "$rama" --title "#$NUMERO $TITULO" --body-file ../pr.md
+          else
+            gh pr comment "$rama" --body-file ../pr.md
+          fi
+          gh issue edit "$NUMERO" --remove-label "$LABEL"
+
+  bloqueada:
+    needs: [cupo, primero, segundo]
+    if: >-
+      !cancelled() && needs.cupo.result != 'skipped' &&
+      needs.primero.outputs.ok != 'true' && needs.segundo.outputs.ok != 'true'
+    runs-on: ubuntu-24.04
+    permissions: { issues: write }
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          NUMERO: ${{ github.event.issue.number }}
+          LABEL: ${{ github.event.label.name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh issue comment "$NUMERO" --repo "$GITHUB_REPOSITORY" \
+            --body "BLOQUEADO: no se logró un cambio con los tests en verde (o se alcanzó el máximo diario). Detalle: $RUN_URL"
+          gh issue edit "$NUMERO" --repo "$GITHUB_REPOSITORY" --add-label bloqueada --remove-label "$LABEL"
