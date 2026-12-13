@@ -45,6 +45,7 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.claude_token }}
           CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1"
           DISABLE_AUTOUPDATER: "1"
+          BASH_DEFAULT_TIMEOUT_MS: "600000"
           MODELO: ${{ inputs.modelo }}
         run: |
           mkdir -p ../salida
