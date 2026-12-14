@@ -20,6 +20,19 @@ class Validar(unittest.TestCase):
             with self.subTest(ruta=ruta):
                 self.assertEqual(len(problemas(linea(ruta))), 1)
 
+    def test_archivos_de_despliegue_prohibidos(self):
+        for ruta in ["Dockerfile", "backend/Dockerfile", "Dockerfile.prod", "api.Dockerfile",
+                     "backend/.dockerignore", "docker-compose.yml", "docker-compose.prod.yaml",
+                     "compose.yaml", "railway.json", "railway.toml", "nixpacks.toml",
+                     "Procfile", "deploy/run.sh"]:
+            with self.subTest(ruta=ruta):
+                self.assertEqual(len(problemas(linea(ruta))), 1)
+
+    def test_nombres_parecidos_pasan(self):
+        for ruta in ["backend/app/deploy/x.py", "docs/dockerfile-notas.md", "compose.py", "deploy.md"]:
+            with self.subTest(ruta=ruta):
+                self.assertEqual(problemas(linea(ruta)), [])
+
     def test_enlaces_y_submodulos(self):
         for modo in ["120000", "160000"]:
             self.assertEqual(len(problemas(linea("backend/x", modo))), 1)

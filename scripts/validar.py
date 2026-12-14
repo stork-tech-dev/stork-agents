@@ -1,14 +1,20 @@
 """Rechaza parches que tocan lo que el agente no puede modificar."""
+import re
 import sys
 
 CARPETAS = {".github", ".claude"}
+# Archivos que deciden cómo se construye y despliega: solo los cambia una persona.
+DESPLIEGUE = re.compile(
+    r"dockerfile(\..+)?|.+\.dockerfile|\.dockerignore|(docker-)?compose(\..+)?\.ya?ml"
+    r"|railway\.(json|toml)|nixpacks\.toml|procfile")
 
 
 def _prohibida(ruta):
     partes = ruta.lower().split("/")
     nombre = partes[-1]
     es_env = nombre == ".env" or (nombre.startswith(".env.") and nombre != ".env.example")
-    return bool(CARPETAS & set(partes)) or nombre == "claude.md" or es_env
+    despliegue = bool(DESPLIEGUE.fullmatch(nombre)) or (len(partes) > 1 and partes[0] == "deploy")
+    return bool(CARPETAS & set(partes)) or nombre == "claude.md" or es_env or despliegue
 
 
 def problemas(raw):

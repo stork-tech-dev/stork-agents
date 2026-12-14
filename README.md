@@ -10,6 +10,9 @@ El PR muestra cuánto consumió cada corrida. Resumen de las últimas: `python3 
 
 Etiquetá de a uno: GitHub guarda una sola corrida en espera por proyecto y cancela las demás.
 
+## Qué no puede cambiar el agente
+`.github/`, `.claude/`, `CLAUDE.md`, archivos `.env` y los de despliegue (`Dockerfile`, `.dockerignore`, compose, Railway, `Procfile`, `deploy/`). Un parche que los toque se rechaza.
+
 ## Sumar un proyecto
 1. `.github/stork/tests.sh`: corre los tests para verificar (puede usar Docker).
    Opcionales, para que el agente pueda probar mientras programa: `preparar.sh` (arma el entorno) y `tests.md` (cómo correr los tests sin Docker).
