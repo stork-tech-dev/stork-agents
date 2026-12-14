@@ -60,6 +60,9 @@ def informe(carpeta, n, archivos):
     partes = ["## Resultado del agente",
               str(resultado.get("result") or "sin datos")[:3000],
               f"## QA: {ESTADOS.get(estado, 'sin revisar')}"]
+    skills = _leer(carpeta / f"revision-{n}/skills").strip()
+    if skills:
+        partes.append(f"Guías del QA: {skills}")
     observaciones = _leer(carpeta / f"revision-{n}/observaciones.md").strip()
     if observaciones:
         partes.append(observaciones[:3000])

@@ -30,9 +30,10 @@ class Informe(unittest.TestCase):
         with armar({"programado-1/claude.json": corrida("Listo."),
                     "intento-1/tests.log": "..\n148 passed in 9s\n\n",
                     "revision-1/qa.json": corrida("APROBADO"),
-                    "revision-1/veredicto": "aprobado\n"}) as d:
+                    "revision-1/veredicto": "aprobado\n",
+                    "revision-1/skills": "bloqueos, permisos"}) as d:
             t = informe(d, 1, ["backend/app/x.py"])
-        for esperado in ["Listo.", "148 passed in 9s", "QA: APROBADO",
+        for esperado in ["Listo.", "148 passed in 9s", "QA: APROBADO", "Guías del QA: bloqueos, permisos",
                          "| Desarrollo 1 | modelo-x | 12 | 116 | 3.0 | 0.12 |", "| QA 1 |"]:
             self.assertIn(esperado, t)
         self.assertNotIn("Revisar con cuidado", t)

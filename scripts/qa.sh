@@ -16,10 +16,11 @@ fi
   printf '```\n\n## Final del registro de tests\n\n'
   tail -n 40 "$1"
 } > "$pedido"
+guias="$(python3 "$motor/scripts/skills.py" "$diff" "$(dirname "$2")/skills" "$motor/skills" .github/stork/skills)"
 # El pedido va por la entrada estándar: un argumento en Linux no admite más de 128 KB.
 claude -p --model sonnet --max-turns 20 --output-format json \
   --setting-sources project --strict-mcp-config \
-  --append-system-prompt "$(cat "$motor/prompt/qa.md")" \
+  --append-system-prompt "$(cat "$motor/prompt/qa.md")$guias" \
   --allowedTools Read Glob Grep \
   --disallowedTools Bash Edit Write NotebookEdit WebFetch WebSearch "Read(//proc/**)" \
   < "$pedido" > "$2"

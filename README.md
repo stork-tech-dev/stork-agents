@@ -13,6 +13,19 @@ Etiquetá de a uno: GitHub guarda una sola corrida en espera por proyecto y canc
 ## Qué no puede cambiar el agente
 `.github/`, `.claude/`, `CLAUDE.md`, archivos `.env` y los de despliegue (`Dockerfile`, `.dockerignore`, compose, Railway, `Procfile`, `deploy/`). Un parche que los toque se rechaza.
 
+## Guías (skills)
+Son archivos Markdown cortos con instrucciones por tema. Las generales están en `skills/`; cada proyecto puede sumar las suyas en `.github/stork/skills/`.
+
+```
+---
+rutas: <expresión regular sobre las rutas cambiadas>
+contenido: <expresión regular sobre las líneas agregadas o quitadas>
+---
+Instrucciones.
+```
+
+El QA recibe las que aplican al cambio (alcanza con que coincida una de las dos; sin cabecera, siempre). El desarrollador recibe todas las del proyecto.
+
 ## Sumar un proyecto
 1. `.github/stork/tests.sh`: corre los tests para verificar (puede usar Docker).
    Opcionales, para que el agente pueda probar mientras programa: `preparar.sh` (arma el entorno) y `tests.md` (cómo correr los tests sin Docker).

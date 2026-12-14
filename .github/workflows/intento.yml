@@ -71,9 +71,11 @@ jobs:
           MODELO: ${{ inputs.modelo }}
         run: |
           mkdir -p ../salida
+          # En una variable para que una cabecera inválida frene el paso.
+          guias="$(python3 ../motor/scripts/skills.py todas ../guias.txt .github/stork/skills)"
           claude -p "$(cat ../tarea.md)" \
             --model "$MODELO" --max-turns 40 --output-format json \
-            --append-system-prompt "$(cat ../motor/prompt/agente.md; cat .github/stork/tests.md 2>/dev/null || true)" \
+            --append-system-prompt "$(cat ../motor/prompt/agente.md; cat .github/stork/tests.md 2>/dev/null || true)$guias" \
             --allowedTools Read Edit Write Glob Grep Bash \
             --disallowedTools WebFetch WebSearch "Read(//proc/**)" \
             > ../salida/claude.json || echo "El agente terminó con error"
