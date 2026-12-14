@@ -79,14 +79,21 @@ jobs:
           git diff --cached --raw --no-renames | python3 ../motor/scripts/validar.py
           git diff --cached --name-only > ../archivos.txt
           python3 ../motor/scripts/informe.py ../programado/claude.json "$MODELO" ../salida/tests.log ../archivos.txt > ../pr.md
-          printf '\nCloses #%s\n' "$NUMERO" >> ../pr.md
+          # Si el agente no pudo terminar, el PR queda en borrador y no cierra el issue.
+          borrador=""
+          if jq -e '(.result // "") | startswith("BLOQUEADO")' ../programado/claude.json >/dev/null; then
+            borrador="--draft"
+            printf '\nTrabajo incompleto de #%s\n' "$NUMERO" >> ../pr.md
+          else
+            printf '\nCloses #%s\n' "$NUMERO" >> ../pr.md
+          fi
           rama="agent/$NUMERO"
           git switch -c "$rama"
           git -c user.name="stork-agent" -c user.email="stork-agent@users.noreply.github.com" \
             commit -m "#$NUMERO $TITULO"
           git push --force origin "$rama"
           if [ -z "$(gh pr list --head "$rama" --json number --jq '.[].number')" ]; then
-            gh pr create --base "$BASE" --head "$rama" --title "#$NUMERO $TITULO" --body-file ../pr.md
+            gh pr create --base "$BASE" --head "$rama" --title "#$NUMERO $TITULO" --body-file ../pr.md $borrador
           else
             gh pr comment "$rama" --body-file ../pr.md
           fi
