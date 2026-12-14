@@ -1,7 +1,12 @@
 # Stork Agents
 
 Etiquetá un issue con `dev` (Haiku, reintenta con Sonnet) o `dev:sonnet` (Sonnet, reintenta con Opus).
-El agente programa, se corren los tests y se abre un PR. El merge lo hacés vos.
+El agente programa, se corren los tests, un QA (Sonnet) revisa y se abre un PR. El merge lo hacés vos.
+
+Si el QA tiene observaciones, el agente corrige una vez. Hay como mucho dos desarrollos por tarea.
+El PR sale en **borrador** (y no cierra el issue) si el QA no lo aprobó, no pudo revisarlo o el agente no terminó la tarea.
+
+El PR muestra cuánto consumió cada corrida. Resumen de las últimas: `python3 scripts/consumo.py dueño/repo`.
 
 Etiquetá de a uno: GitHub guarda una sola corrida en espera por proyecto y cancela las demás.
 

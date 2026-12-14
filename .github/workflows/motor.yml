@@ -35,7 +35,9 @@ jobs:
 
   segundo:
     needs: primero
-    if: needs.primero.outputs.ok != 'true'
+    if: >-
+      needs.primero.outputs.ok != 'true' ||
+      needs.primero.outputs.veredicto == 'observaciones'
     uses: ./.github/workflows/intento.yml
     with:
       intento: "2"
@@ -52,38 +54,37 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       NUMERO: ${{ github.event.issue.number }}
-      N: ${{ needs.primero.outputs.ok == 'true' && '1' || '2' }}
-      MODELO: >-
-        ${{ needs.primero.outputs.ok == 'true'
-            && (github.event.label.name == 'dev:sonnet' && 'sonnet' || 'haiku')
-            || (github.event.label.name == 'dev:sonnet' && 'opus' || 'sonnet') }}
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ github.sha }}", path: proyecto }
       - uses: actions/checkout@v4
         with: { repository: stork-tech-dev/stork-agents, path: motor, persist-credentials: false }
       - uses: actions/download-artifact@v4
-        with: { name: "intento-${{ env.N }}", path: salida }
-      # El parche se toma de antes de los tests, que podrían haber reescrito salida/.
-      - uses: actions/download-artifact@v4
-        with: { name: "programado-${{ env.N }}", path: programado }
+        with: { path: corridas }
       - name: Publicar la rama y el PR
         working-directory: proyecto
         env:
           TITULO: ${{ github.event.issue.title }}
           BASE: ${{ github.event.repository.default_branch }}
           LABEL: ${{ github.event.label.name }}
+          OK1: ${{ needs.primero.outputs.ok }}
+          V1: ${{ needs.primero.outputs.veredicto }}
+          OK2: ${{ needs.segundo.outputs.ok }}
+          V2: ${{ needs.segundo.outputs.veredicto }}
         run: |
-          set -o pipefail
-          git apply --index ../programado/cambio.patch
+          set -eo pipefail
+          decision=$(python3 ../motor/scripts/decidir.py "$OK1" "$V1" "$OK2" "$V2")
+          read -r n en_borrador <<< "$decision"
+          # El parche se toma de antes de los tests, que podrían haber reescrito intento-N.
+          git apply --index "../corridas/programado-$n/cambio.patch"
           git diff --cached --raw --no-renames | python3 ../motor/scripts/validar.py
           git diff --cached --name-only > ../archivos.txt
-          python3 ../motor/scripts/informe.py ../programado/claude.json "$MODELO" ../salida/tests.log ../archivos.txt > ../pr.md
-          # Si el agente no pudo terminar, el PR queda en borrador y no cierra el issue.
+          python3 ../motor/scripts/informe.py ../corridas "$n" ../archivos.txt > ../pr.md
+          # Sin aprobación del QA el PR queda en borrador y no cierra el issue.
           borrador=""
-          if jq -e '(.result // "") | startswith("BLOQUEADO")' ../programado/claude.json >/dev/null; then
+          if [ "$en_borrador" = si ]; then
             borrador="--draft"
-            printf '\nTrabajo incompleto de #%s\n' "$NUMERO" >> ../pr.md
+            printf '\nPendiente de revisión: #%s\n' "$NUMERO" >> ../pr.md
           else
             printf '\nCloses #%s\n' "$NUMERO" >> ../pr.md
           fi

@@ -9,6 +9,8 @@ on:
     outputs:
       ok:
         value: ${{ jobs.verificar.outputs.ok }}
+      veredicto:
+        value: ${{ jobs.revisar.outputs.veredicto }}
 
 jobs:
   programar:
@@ -24,6 +26,11 @@ jobs:
         if: inputs.intento == '2'
         uses: actions/download-artifact@v4
         with: { name: intento-1, path: anterior }
+      - name: Traer las observaciones del QA
+        if: inputs.intento == '2'
+        continue-on-error: true   # no existen si el primer intento no pasó los tests
+        uses: actions/download-artifact@v4
+        with: { name: revision-1, path: anterior-qa }
       - name: Instalar Claude Code
         run: |
           curl -fsSL https://claude.ai/install.sh | bash -s stable
@@ -49,6 +56,10 @@ jobs:
             if [ -s anterior/cambio.patch ] && [ ! -f anterior/rechazado ]; then git -C proyecto apply "$PWD/anterior/cambio.patch"; fi
             printf '\nHubo un intento anterior; si no fue rechazado, sus cambios ya están aplicados. Final del registro:\n' >> tarea.md
             tail -n 60 anterior/tests.log >> tarea.md 2>/dev/null || true
+            if [ -s anterior-qa/observaciones.md ]; then
+              printf '\nEl QA revisó ese intento. Corregí estas observaciones:\n' >> tarea.md
+              cat anterior-qa/observaciones.md >> tarea.md
+            fi
           fi
       - name: Ejecutar el agente
         working-directory: proyecto
@@ -64,7 +75,7 @@ jobs:
             --model "$MODELO" --max-turns 40 --output-format json \
             --append-system-prompt "$(cat ../motor/prompt/agente.md; cat .github/stork/tests.md 2>/dev/null || true)" \
             --allowedTools Read Edit Write Glob Grep Bash \
-            --disallowedTools WebFetch WebSearch \
+            --disallowedTools WebFetch WebSearch "Read(//proc/**)" \
             > ../salida/claude.json || echo "El agente terminó con error"
           if [ ! -s ../salida/claude.json ]; then
             echo "::error::Claude Code no devolvió nada; revisar el registro de este paso."
@@ -120,3 +131,63 @@ jobs:
         run: echo "ok=${{ steps.tests.outcome == 'success' }}" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with: { name: "intento-${{ inputs.intento }}", path: salida }
+
+  revisar:
+    needs: [programar, verificar]
+    if: needs.verificar.outputs.ok == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions: { contents: read }
+    outputs:
+      veredicto: ${{ steps.fin.outputs.veredicto }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ github.sha }}", path: proyecto, persist-credentials: false }
+      - uses: actions/checkout@v4
+        with: { repository: stork-tech-dev/stork-agents, path: motor, persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: "programado-${{ inputs.intento }}", path: salida }
+      - uses: actions/download-artifact@v4
+        with: { name: "intento-${{ inputs.intento }}", path: intento }
+      - name: Aplicar el parche
+        working-directory: proyecto
+        run: git apply --index ../salida/cambio.patch
+      - name: ¿Trabajo incompleto?
+        id: estado
+        run: |
+          if jq -e '(.result // "") | startswith("BLOQUEADO")' salida/claude.json >/dev/null; then
+            echo "bloqueado=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Instalar Claude Code
+        if: steps.estado.outputs.bloqueado != 'true'
+        continue-on-error: true
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash -s stable
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Revisar
+        if: steps.estado.outputs.bloqueado != 'true'
+        continue-on-error: true   # si el QA falla, el PR sale en borrador "sin revisar"
+        timeout-minutes: 15
+        working-directory: proyecto
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.claude_token }}
+          DISABLE_AUTOUPDATER: "1"
+          TITULO: ${{ github.event.issue.title }}
+          CUERPO: ${{ github.event.issue.body }}
+        run: |
+          mkdir -p ../revision
+          bash ../motor/scripts/qa.sh ../intento/tests.log ../revision/qa.json
+      - id: fin
+        env:
+          BLOQUEADO: ${{ steps.estado.outputs.bloqueado }}
+        run: |
+          mkdir -p revision
+          if [ "$BLOQUEADO" = true ]; then
+            v=omitido
+          else
+            v=$(python3 motor/scripts/veredicto.py revision/qa.json revision/observaciones.md)
+          fi
+          echo "$v" | tee revision/veredicto
+          echo "veredicto=$v" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with: { name: "revision-${{ inputs.intento }}", path: revision }

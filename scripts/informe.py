@@ -1,39 +1,81 @@
-"""Arma la descripción del PR con la evidencia de la corrida."""
+"""Arma la descripción del PR con la evidencia y el consumo de las corridas."""
 import json
+import re
 import sys
+from pathlib import Path
+
+ESTADOS = {"aprobado": "APROBADO", "observaciones": "OBSERVACIONES",
+           "omitido": "no corrió (trabajo incompleto)"}
 
 
-def informe(resultado, modelo, tests, archivos):
-    uso = resultado.get("usage") or {}
+def _leer(ruta):
+    try:
+        return Path(ruta).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def _json(ruta):
+    try:
+        return json.loads(_leer(ruta))
+    except ValueError:
+        return {}
+
+
+def corridas_de(carpeta):
+    salida = []
+    for n in (1, 2):
+        for rol, nombre in ((f"Desarrollo {n}", f"programado-{n}/claude.json"),
+                            (f"QA {n}", f"revision-{n}/qa.json")):
+            ruta = Path(carpeta) / nombre
+            if ruta.is_file():
+                salida.append((rol, _json(ruta)))
+    return salida
+
+
+def _fila(rol, datos):
+    uso = datos.get("usage") or {}
     tokens = sum(v for k, v in uso.items() if k.endswith("_tokens") and isinstance(v, int))
-    ultimas = [x for x in tests.splitlines() if x.strip()]
-    partes = [
-        "## Resultado del agente",
-        str(resultado.get("result") or "sin datos")[:3000],
-        "## Evidencia",
-        f"- Modelo: {modelo}",
-        f"- Turnos: {resultado.get('num_turns', 'sin datos')}",
-        f"- Tokens: {tokens or 'sin datos'}",
-        f"- Última línea de los tests: `{ultimas[-1] if ultimas else 'sin datos'}`",
-    ]
+    ms, costo = datos.get("duration_ms"), datos.get("total_cost_usd")
+    celdas = [rol,
+              ", ".join(sorted(datos.get("modelUsage") or {})) or "sin datos",
+              datos.get("num_turns", "sin datos"),
+              tokens or "sin datos",
+              "sin datos" if ms is None else f"{ms / 60000:.1f}",
+              "sin datos" if costo is None else f"{costo:.2f}"]
+    return "| " + " | ".join(str(c) for c in celdas) + " |"
+
+
+def tabla(corridas):
+    cabecera = ["| Corrida | Modelo | Turnos | Tokens | Min | US$ API |",
+                "|---|---|---|---|---|---|"]
+    return "\n".join(cabecera + [_fila(rol, datos) for rol, datos in corridas])
+
+
+def informe(carpeta, n, archivos):
+    carpeta = Path(carpeta)
+    resultado = _json(carpeta / f"programado-{n}/claude.json")
+    ultimas = [x for x in _leer(carpeta / f"intento-{n}/tests.log").splitlines() if x.strip()]
+    estado = _leer(carpeta / f"revision-{n}/veredicto").strip()
+    partes = ["## Resultado del agente",
+              str(resultado.get("result") or "sin datos")[:3000],
+              f"## QA: {ESTADOS.get(estado, 'sin revisar')}"]
+    observaciones = _leer(carpeta / f"revision-{n}/observaciones.md").strip()
+    if observaciones:
+        partes.append(observaciones[:3000])
+    if n == 1 and (carpeta / "programado-2").is_dir():
+        partes.append("El segundo intento no pasó los tests o fue rechazado: este PR es el primero.")
+    partes += ["## Evidencia",
+               f"Última línea de los tests: `{ultimas[-1] if ultimas else 'sin datos'}`",
+               "## Consumo", tabla(corridas_de(carpeta))]
     de_tests = [a for a in archivos if "test" in a.lower()]
     if de_tests:
-        partes += ["## Revisar con cuidado", "El cambio toca tests:"] + [f"- {a}" for a in de_tests]
-    return "\n".join(partes) + "\n"
+        partes += ["## Revisar con cuidado", "El cambio toca tests:"]
+        partes += [f"- {a}" for a in de_tests]
+    # El cuerpo del PR puede ser público y GitHub no enmascara secretos ahí.
+    return re.sub(r"sk-ant-[A-Za-z0-9_-]+", "[token oculto]", "\n".join(partes) + "\n")
 
 
 if __name__ == "__main__":
-    ruta_json, modelo, ruta_tests, ruta_archivos = sys.argv[1:]
-
-    def leer(ruta):
-        try:
-            with open(ruta, encoding="utf-8", errors="replace") as f:
-                return f.read()
-        except OSError:
-            return ""
-
-    try:
-        datos = json.loads(leer(ruta_json))
-    except ValueError:
-        datos = {}
-    print(informe(datos, modelo, leer(ruta_tests), leer(ruta_archivos).split()), end="")
+    ruta_corridas, numero, ruta_archivos = sys.argv[1:]
+    print(informe(ruta_corridas, int(numero), _leer(ruta_archivos).split()), end="")
