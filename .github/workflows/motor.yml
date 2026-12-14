@@ -79,7 +79,7 @@ jobs:
           git diff --cached --raw --no-renames | python3 ../motor/scripts/validar.py
           git diff --cached --name-only > ../archivos.txt
           python3 ../motor/scripts/informe.py ../programado/claude.json "$MODELO" ../salida/tests.log ../archivos.txt > ../pr.md
-          printf '\nCierra #%s\n' "$NUMERO" >> ../pr.md
+          printf '\nCloses #%s\n' "$NUMERO" >> ../pr.md
           rama="agent/$NUMERO"
           git switch -c "$rama"
           git -c user.name="stork-agent" -c user.email="stork-agent@users.noreply.github.com" \

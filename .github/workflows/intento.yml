@@ -35,6 +35,10 @@ jobs:
           sudo apt-get install -y -qq bubblewrap socat
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           bwrap --ro-bind / / --unshare-pid --proc /proc true
+      # Antes de aplicar nada del agente y sin el token en el entorno.
+      - name: Preparar el entorno del proyecto
+        working-directory: proyecto
+        run: if [ -f .github/stork/preparar.sh ]; then bash .github/stork/preparar.sh; fi
       - name: Armar la tarea
         env:
           TITULO: ${{ github.event.issue.title }}
@@ -58,7 +62,7 @@ jobs:
           mkdir -p ../salida
           claude -p "$(cat ../tarea.md)" \
             --model "$MODELO" --max-turns 40 --output-format json \
-            --append-system-prompt "$(cat ../motor/prompt/agente.md)" \
+            --append-system-prompt "$(cat ../motor/prompt/agente.md; cat .github/stork/tests.md 2>/dev/null || true)" \
             --allowedTools Read Edit Write Glob Grep Bash \
             --disallowedTools WebFetch WebSearch \
             > ../salida/claude.json || echo "El agente terminó con error"
