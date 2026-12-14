@@ -31,7 +31,7 @@ jobs:
       # Lo exige CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, que oculta el token a los comandos del agente.
       - name: Instalar bubblewrap
         run: |
-          sudo apt-get update -qq
+          sudo apt-get update -qq || echo "::warning::Algún repositorio de apt no respondió; sigo con el resto."
           sudo apt-get install -y -qq bubblewrap socat
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           bwrap --ro-bind / / --unshare-pid --proc /proc true
