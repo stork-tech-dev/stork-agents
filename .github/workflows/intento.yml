@@ -174,7 +174,7 @@ jobs:
       - name: ¿Trabajo incompleto?
         id: estado
         run: |
-          if jq -e '(.result // "") | startswith("BLOQUEADO")' salida/claude.json >/dev/null; then
+          if python3 motor/scripts/veredicto.py incompleto salida/claude.json; then
             echo "bloqueado=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Instalar Claude Code

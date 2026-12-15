@@ -1,5 +1,6 @@
 """Lee la salida del QA: aprobado, observaciones o sin-revisar."""
 import json
+import re
 import sys
 
 
@@ -18,7 +19,19 @@ def veredicto(datos):
     return "sin-revisar", ""
 
 
+def incompleto(datos):
+    """El agente avisó que no pudo hacer la tarea."""
+    texto = str(datos.get("result") or "").lstrip(" *#`\n")
+    if not texto.startswith("BLOQUEADO"):
+        return False
+    # "BLOQUEADO: no." quiere decir lo contrario.
+    return not re.match(r"[:*\s]*no[* \t]*(\.|\n|$)", texto[len("BLOQUEADO"):], re.I)
+
+
 if __name__ == "__main__":
+    if sys.argv[1] == "incompleto":
+        with open(sys.argv[2], encoding="utf-8") as f:
+            sys.exit(0 if incompleto(json.load(f)) else 1)
     ruta_json, ruta_observaciones = sys.argv[1:]
     try:
         with open(ruta_json, encoding="utf-8") as f:
