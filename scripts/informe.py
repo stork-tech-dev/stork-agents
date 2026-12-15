@@ -23,7 +23,7 @@ def _json(ruta):
 
 
 def corridas_de(carpeta):
-    filas = []
+    filas = [("Arquitecto", "arquitecto/claude.json")]
     for n in (1, 2, 3):
         if n == 3:
             filas.append(("Supervisor", "supervisor/supervisor.json"))

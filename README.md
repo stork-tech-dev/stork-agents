@@ -14,6 +14,13 @@ Etiquetá de a uno: GitHub guarda una sola corrida en espera por proyecto y canc
 
 Si una tarea no pasa los tests en dos intentos, o el QA sigue observando, Opus la analiza en solo lectura. Si puede resolverse, hay un último desarrollo con Sonnet, con tests y QA. Si falta algo tuyo, lo dice en el PR o en el issue. Entra una sola vez por tarea.
 
+## Pedidos grandes
+1. Escribí el issue y poné `plan`. El arquitecto (Opus) comenta un plan de 2 a 5 partes.
+2. Si te convence, poné `ok`. Las partes se hacen solas y al final hay un PR. Para cambiar el plan, editá el issue y poné `plan` de nuevo.
+3. Si una parte se traba, el plan se frena y deja el PR en borrador. Con `ok` sigue.
+
+Cada parte cuenta en el máximo diario.
+
 ## Qué no puede cambiar el agente
 `.github/`, `.claude/`, `CLAUDE.md`, archivos `.env` y los de despliegue (`Dockerfile`, `.dockerignore`, compose, Railway, `Procfile`, `deploy/`). Un parche que los toque se rechaza.
 

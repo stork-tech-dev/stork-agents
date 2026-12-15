@@ -58,6 +58,10 @@ class Decidir(unittest.TestCase):
         for entrada, esperado in casos:
             self.assertEqual(partida(*entrada), esperado, entrada)
 
+    def test_dos_supervisores_por_plan(self):
+        self.assertTrue(supervisar(False, "", False, "", 1))
+        self.assertFalse(supervisar(False, "", False, "", 2))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -9,9 +9,12 @@ on:
 jobs:
   cupo:
     if: >-
-      contains(fromJSON('["dev","dev:sonnet"]'), github.event.label.name) &&
-      github.event.sender.login == github.repository_owner &&
-      github.event.issue.user.login == github.repository_owner
+      (github.event_name == 'issues' &&
+       contains(fromJSON('["dev","dev:sonnet","plan","ok"]'), github.event.label.name) &&
+       github.event.sender.login == github.repository_owner &&
+       github.event.issue.user.login == github.repository_owner) ||
+      (github.event_name == 'workflow_dispatch' &&
+       (github.actor == 'github-actions[bot]' || github.actor == github.repository_owner))
     runs-on: ubuntu-24.04
     permissions: { actions: read }
     steps:
@@ -25,16 +28,141 @@ jobs:
           echo "Corridas de hoy: $n de $MAXIMO"
           [ "$n" -le "$MAXIMO" ]
 
-  primero:
+  arquitecto:
     needs: cupo
+    if: github.event.label.name == 'plan'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ github.sha }}", path: proyecto, persist-credentials: false }
+      - uses: actions/checkout@v4
+        with: { repository: stork-tech-dev/stork-agents, path: motor, persist-credentials: false }
+      - name: Instalar Claude Code
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash -s stable
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Planificar
+        working-directory: proyecto
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.claude_token }}
+          DISABLE_AUTOUPDATER: "1"
+          TITULO: ${{ github.event.issue.title }}
+          CUERPO: ${{ github.event.issue.body }}
+        run: |
+          mkdir -p ../salida
+          bash ../motor/scripts/arquitecto.sh ../salida/claude.json
+      - uses: actions/upload-artifact@v4
+        with: { name: arquitecto, path: salida }
+
+  publicar_plan:
+    needs: arquitecto
+    runs-on: ubuntu-24.04
+    permissions: { issues: write }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NUMERO: ${{ github.event.issue.number }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: stork-tech-dev/stork-agents, path: motor, persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: arquitecto, path: arquitecto }
+      - run: |
+          if motivo=$(python3 motor/scripts/plan.py publicar arquitecto/claude.json comentario.md); then
+            gh issue comment "$NUMERO" --repo "$GITHUB_REPOSITORY" --body-file comentario.md
+          else
+            gh issue comment "$NUMERO" --repo "$GITHUB_REPOSITORY" \
+              --body "No pude armar un plan válido: $motivo. Detalle: $RUN_URL"
+          fi
+          gh issue edit "$NUMERO" --repo "$GITHUB_REPOSITORY" --remove-label plan
+
+  inicio:
+    needs: cupo
+    if: github.event.label.name != 'plan'
+    runs-on: ubuntu-24.04
+    permissions: { contents: read, issues: write }
+    outputs:
+      hay: ${{ steps.fin.outputs.hay }}
+      modo: ${{ steps.fin.outputs.modo }}
+      partida: ${{ steps.fin.outputs.partida }}
+      base: ${{ steps.fin.outputs.base }}
+      modelo1: ${{ steps.fin.outputs.modelo1 }}
+      modelo2: ${{ steps.fin.outputs.modelo2 }}
+      usados: ${{ steps.fin.outputs.usados }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NUMERO: ${{ github.event.issue.number || github.event.inputs.issue }}
+      LABEL: ${{ github.event.label.name }}
+      OWNER: ${{ github.repository_owner }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ github.sha }}", path: proyecto, persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/checkout@v4
+        with: { repository: stork-tech-dev/stork-agents, path: motor, persist-credentials: false }
+      - name: Armar el pedido
+        id: fin
+        run: |
+          set -eo pipefail
+          salida() { echo "$1" >> "$GITHUB_OUTPUT"; }
+          mkdir pedido
+          gh issue view "$NUMERO" --repo "$GITHUB_REPOSITORY" --json title,body,author,state > issue.json
+          if [ "$(jq -r .author.login issue.json)" != "$OWNER" ] || [ "$(jq -r .state issue.json)" != OPEN ]; then
+            salida hay=false; exit 0
+          fi
+          case "$LABEL" in
+            dev|dev:sonnet)
+              jq -r .title issue.json > pedido/titulo
+              jq -r .body issue.json > pedido/cuerpo
+              modelo1=haiku; modelo2=sonnet
+              if [ "$LABEL" = dev:sonnet ]; then modelo1=sonnet; modelo2=opus; fi
+              salida hay=true; salida modo=tarea; salida usados=0
+              salida "partida=$GITHUB_SHA"; salida "base=$GITHUB_SHA"
+              salida "modelo1=$modelo1"; salida "modelo2=$modelo2"
+              exit 0 ;;
+          esac
+          salida modo=parte
+          if [ "$LABEL" = ok ]; then
+            gh issue edit "$NUMERO" --repo "$GITHUB_REPOSITORY" --remove-label ok
+            gh issue edit "$NUMERO" --repo "$GITHUB_REPOSITORY" --remove-label bloqueada || true
+          fi
+          comentario=$(gh api "repos/$GITHUB_REPOSITORY/issues/$NUMERO/comments" --paginate \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- stork-plan:")))' \
+            | jq -s 'last')
+          if [ "$comentario" = null ]; then
+            gh issue comment "$NUMERO" --repo "$GITHUB_REPOSITORY" --body "No hay un plan. Poné la etiqueta \`plan\` primero."
+            salida hay=false; exit 0
+          fi
+          jq -r .body <<< "$comentario" > plan.md
+          id=$(jq -r .id <<< "$comentario")
+          cabeza=$(git -C proyecto rev-parse -q --verify "origin/agent/$NUMERO" || true)
+          : > registro
+          if [ -n "$cabeza" ]; then git -C proyecto log --format='%B%x00' "$GITHUB_SHA..$cabeza" > registro; fi
+          python3 motor/scripts/plan.py estado plan.md "$id" registro issue.json pedido > estado.txt
+          grep -v '^hechas=' estado.txt >> "$GITHUB_OUTPUT"
+          if grep -qx 'hechas=0' estado.txt; then
+            salida "partida=$GITHUB_SHA"; salida "base=$GITHUB_SHA"
+          else
+            salida "partida=$cabeza"; salida "base=$(git -C proyecto merge-base "$GITHUB_SHA" "$cabeza")"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: steps.fin.outputs.hay == 'true'
+        with: { name: tarea, path: pedido }
+
+  primero:
+    needs: inicio
+    if: needs.inicio.outputs.hay == 'true'
     uses: ./.github/workflows/intento.yml
     with:
       intento: "1"
-      modelo: ${{ github.event.label.name == 'dev:sonnet' && 'sonnet' || 'haiku' }}
+      modelo: ${{ needs.inicio.outputs.modelo1 }}
+      partida: ${{ needs.inicio.outputs.partida }}
+      base: ${{ needs.inicio.outputs.base }}
     secrets: { claude_token: "${{ secrets.claude_token }}" }
 
   segundo:
-    needs: primero
+    needs: [inicio, primero]
     if: >-
       needs.primero.outputs.ok != 'true' ||
       needs.primero.outputs.veredicto == 'observaciones'
@@ -42,11 +170,13 @@ jobs:
     with:
       intento: "2"
       anterior: "1"
-      modelo: ${{ github.event.label.name == 'dev:sonnet' && 'opus' || 'sonnet' }}
+      modelo: ${{ needs.inicio.outputs.modelo2 }}
+      partida: ${{ needs.inicio.outputs.partida }}
+      base: ${{ needs.inicio.outputs.base }}
     secrets: { claude_token: "${{ secrets.claude_token }}" }
 
   supervisor:
-    needs: [primero, segundo]
+    needs: [inicio, primero, segundo]
     # Si segundo no corrió o falló por infraestructura, no hay nada que diagnosticar.
     if: ${{ !cancelled() && needs.segundo.result == 'success' }}
     runs-on: ubuntu-24.04
@@ -57,7 +187,7 @@ jobs:
       anterior: ${{ steps.decidir.outputs.anterior }}
     steps:
       - uses: actions/checkout@v4
-        with: { ref: "${{ github.sha }}", path: proyecto, persist-credentials: false }
+        with: { ref: "${{ needs.inicio.outputs.partida }}", path: proyecto, persist-credentials: false }
       - uses: actions/checkout@v4
         with: { repository: stork-tech-dev/stork-agents, path: motor, persist-credentials: false }
       - uses: actions/download-artifact@v4
@@ -69,7 +199,8 @@ jobs:
           V1: ${{ needs.primero.outputs.veredicto }}
           OK2: ${{ needs.segundo.outputs.ok }}
           V2: ${{ needs.segundo.outputs.veredicto }}
-        run: python3 motor/scripts/decidir.py supervisar corridas "$OK1" "$V1" "$OK2" "$V2" >> "$GITHUB_OUTPUT"
+          USADOS: ${{ needs.inicio.outputs.usados }}
+        run: python3 motor/scripts/decidir.py supervisar corridas "$OK1" "$V1" "$OK2" "$V2" "$USADOS" >> "$GITHUB_OUTPUT"
       - name: Instalar Claude Code
         if: steps.decidir.outputs.hacer == 'true'
         run: |
@@ -83,11 +214,10 @@ jobs:
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.claude_token }}
           DISABLE_AUTOUPDATER: "1"
-          TITULO: ${{ github.event.issue.title }}
-          CUERPO: ${{ github.event.issue.body }}
         run: |
           mkdir -p ../salida
-          bash ../motor/scripts/supervisor.sh ../corridas ../salida/supervisor.json
+          TITULO="$(cat ../corridas/tarea/titulo)" CUERPO="$(cat ../corridas/tarea/cuerpo)" \
+            bash ../motor/scripts/supervisor.sh ../corridas ../salida/supervisor.json
       - name: Leer el diagnóstico
         id: fin
         if: steps.decidir.outputs.hacer == 'true'
@@ -101,19 +231,21 @@ jobs:
         with: { name: supervisor, path: salida }
 
   tercero:
-    needs: supervisor
+    needs: [inicio, supervisor]
     if: ${{ !cancelled() && needs.supervisor.outputs.estado == 'intentar' }}
     uses: ./.github/workflows/intento.yml
     with:
       intento: "3"
       modelo: sonnet
       anterior: ${{ needs.supervisor.outputs.anterior }}
+      partida: ${{ needs.inicio.outputs.partida }}
+      base: ${{ needs.inicio.outputs.base }}
     secrets: { claude_token: "${{ secrets.claude_token }}" }
 
   publicar:
-    needs: [primero, segundo, supervisor, tercero]
+    needs: [inicio, primero, segundo, supervisor, tercero]
     if: >-
-      !cancelled() &&
+      !cancelled() && needs.inicio.outputs.modo == 'tarea' &&
       (needs.primero.outputs.ok == 'true' || needs.segundo.outputs.ok == 'true' ||
        needs.tercero.outputs.ok == 'true')
     runs-on: ubuntu-24.04
@@ -169,30 +301,132 @@ jobs:
           fi
           gh issue edit "$NUMERO" --remove-label "$LABEL"
 
-  bloqueada:
-    needs: [cupo, primero, segundo, supervisor, tercero]
+  publicar_parte:
+    needs: [inicio, primero, segundo, supervisor, tercero]
     if: >-
-      !cancelled() && needs.cupo.result != 'skipped' &&
+      !cancelled() && needs.inicio.outputs.modo == 'parte' &&
+      (needs.primero.outputs.ok == 'true' || needs.segundo.outputs.ok == 'true' ||
+       needs.tercero.outputs.ok == 'true')
+    runs-on: ubuntu-24.04
+    permissions: { contents: write, pull-requests: write, issues: write, actions: write }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NUMERO: ${{ github.event.issue.number || github.event.inputs.issue }}
+      RAMA_BASE: ${{ github.event.repository.default_branch }}
+      OK1: ${{ needs.primero.outputs.ok }}
+      V1: ${{ needs.primero.outputs.veredicto }}
+      OK2: ${{ needs.segundo.outputs.ok }}
+      V2: ${{ needs.segundo.outputs.veredicto }}
+      OK3: ${{ needs.tercero.outputs.ok }}
+      V3: ${{ needs.tercero.outputs.veredicto }}
+      BASE: ${{ needs.inicio.outputs.base }}
+      PARTIDA: ${{ needs.inicio.outputs.partida }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ needs.inicio.outputs.partida }}", path: proyecto, fetch-depth: 0 }
+      - uses: actions/checkout@v4
+        with: { repository: stork-tech-dev/stork-agents, path: motor, persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { path: corridas }
+      - name: Commitear la parte y seguir
+        working-directory: proyecto
+        run: |
+          set -eo pipefail
+          decision=$(python3 ../motor/scripts/decidir.py "$OK1" "$V1" "$OK2" "$V2" "$OK3" "$V3")
+          read -r n en_borrador <<< "$decision"
+          git apply --index "../corridas/programado-$n/cambio.patch"
+          git diff --cached --raw --no-renames | python3 ../motor/scripts/validar.py
+          git diff --cached --name-only > ../archivos.txt
+          python3 ../motor/scripts/informe.py ../corridas "$n" ../archivos.txt > ../parte.md
+          qa=aprobado
+          if [ "$en_borrador" = si ]; then qa=$(cat "../corridas/revision-$n/veredicto" 2>/dev/null || echo sin-revisar); fi
+          sup=no; if [ -f ../corridas/supervisor/supervisor.json ]; then sup=si; fi
+          python3 ../motor/scripts/plan.py mensaje ../corridas/tarea/plan.json "$NUMERO" "$qa" "$sup" ../parte.md > ../mensaje.txt
+          rama="agent/$NUMERO"
+          git switch -C "$rama"
+          git -c user.name="stork-agent" -c user.email="stork-agent@users.noreply.github.com" \
+            commit --cleanup=verbatim -F ../mensaje.txt
+          if [ "$PARTIDA" = "$BASE" ]; then git push --force origin "$rama"; else git push origin "$rama"; fi
+
+          k=$(jq .k ../corridas/tarea/plan.json)
+          total=$(jq '.partes | length' ../corridas/tarea/plan.json)
+          if [ "$qa" = aprobado ] && [ "$k" -lt "$total" ]; then
+            gh workflow run stork.yml --repo "$GITHUB_REPOSITORY" --ref "$RAMA_BASE" -f issue="$NUMERO"
+            exit 0
+          fi
+
+          git log --format='%B%x00' "$BASE..HEAD" > ../log
+          borrador=$(python3 ../motor/scripts/plan.py pr ../corridas/tarea/plan.json ../log ../pr.md)
+          if [ "$borrador" = si ]; then
+            printf '\nPendiente de revisión: #%s\n' "$NUMERO" >> ../pr.md
+          else
+            printf '\nCloses #%s\n' "$NUMERO" >> ../pr.md
+          fi
+          titulo=$(gh issue view "$NUMERO" --json title --jq .title)
+          if [ -z "$(gh pr list --head "$rama" --json number --jq '.[].number')" ]; then
+            opcion=""; if [ "$borrador" = si ]; then opcion="--draft"; fi
+            gh pr create --base "$RAMA_BASE" --head "$rama" --title "#$NUMERO $titulo" --body-file ../pr.md $opcion
+          else
+            gh pr edit "$rama" --body-file ../pr.md
+            if [ "$borrador" = no ]; then gh pr ready "$rama"; fi
+          fi
+          if [ "$qa" != aprobado ]; then
+            gh issue comment "$NUMERO" --body "Plan frenado: la parte $k quedó sin aprobar por el QA. Revisá el PR; con \`ok\` sigue la siguiente."
+            gh issue edit "$NUMERO" --add-label bloqueada
+          fi
+
+  bloqueada:
+    needs: [cupo, inicio, arquitecto, primero, segundo, supervisor, tercero]
+    if: >-
+      !cancelled() && needs.cupo.result != 'skipped' && needs.inicio.outputs.hay != 'false' &&
+      (github.event.label.name != 'plan' || needs.cupo.result == 'failure' ||
+       needs.arquitecto.result == 'failure') &&
       needs.primero.outputs.ok != 'true' && needs.segundo.outputs.ok != 'true' &&
       needs.tercero.outputs.ok != 'true'
     runs-on: ubuntu-24.04
-    permissions: { issues: write, actions: read }
+    permissions: { contents: read, issues: write, pull-requests: write, actions: read }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NUMERO: ${{ github.event.issue.number || github.event.inputs.issue }}
+      LABEL: ${{ github.event.label.name }}
+      RAMA_BASE: ${{ github.event.repository.default_branch }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ github.sha }}", path: proyecto, persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/checkout@v4
+        with: { repository: stork-tech-dev/stork-agents, path: motor, persist-credentials: false }
       - uses: actions/download-artifact@v4
         continue-on-error: true   # solo existe si entró el supervisor
         with: { name: supervisor, path: supervisor }
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          NUMERO: ${{ github.event.issue.number }}
-          LABEL: ${{ github.event.label.name }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: { name: tarea, path: pedido }
+      - run: |
+          if [ -f pedido/plan.json ]; then
+            k=$(jq .k pedido/plan.json)
+            motivo="Plan frenado: la parte $k no pasó los tests. Con \`ok\` se reintenta."
+          elif [ "$LABEL" = ok ] || [ -z "$LABEL" ]; then
+            motivo="Plan en pausa: se alcanzó el máximo diario o falló el arranque. Con \`ok\` sigue."
+          else
+            motivo="BLOQUEADO: no se logró un cambio con los tests en verde (o se alcanzó el máximo diario)."
+          fi
           {
-            echo "BLOQUEADO: no se logró un cambio con los tests en verde (o se alcanzó el máximo diario). Detalle: $RUN_URL"
+            echo "$motivo Detalle: $RUN_URL"
             if [ -s supervisor/diagnostico.md ]; then
               printf '\n## Supervisor\n\n'
               cat supervisor/diagnostico.md
             fi
           } > comentario.md
           gh issue comment "$NUMERO" --repo "$GITHUB_REPOSITORY" --body-file comentario.md
-          gh issue edit "$NUMERO" --repo "$GITHUB_REPOSITORY" --add-label bloqueada --remove-label "$LABEL"
+          gh issue edit "$NUMERO" --repo "$GITHUB_REPOSITORY" --add-label bloqueada
+          if [ -n "$LABEL" ]; then gh issue edit "$NUMERO" --repo "$GITHUB_REPOSITORY" --remove-label "$LABEL" || true; fi
+          rama="agent/$NUMERO"
+          if [ -f pedido/plan.json ] && [ "$k" -gt 1 ] &&
+             [ -z "$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$rama" --json number --jq '.[].number')" ]; then
+            git -C proyecto log --format='%B%x00' "$GITHUB_SHA..origin/$rama" > registro
+            python3 motor/scripts/plan.py pr pedido/plan.json registro pr.md
+            printf '\nPendiente de revisión: #%s\n' "$NUMERO" >> pr.md
+            gh pr create --repo "$GITHUB_REPOSITORY" --base "$RAMA_BASE" --head "$rama" --draft \
+              --title "#$NUMERO $(gh issue view "$NUMERO" --repo "$GITHUB_REPOSITORY" --json title --jq .title)" --body-file pr.md
+          fi

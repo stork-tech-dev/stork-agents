@@ -5,6 +5,8 @@ on:
       intento: { type: string, required: true }
       modelo: { type: string, required: true }
       anterior: { type: string, default: "" }   # intento desde el que se sigue; "" o "0" = desde la base
+      partida: { type: string, required: true }   # commit sobre el que se programa
+      base: { type: string, required: true }      # commit desde el que se prepara el entorno
     secrets:
       claude_token: { required: true }
     outputs:
@@ -20,7 +22,7 @@ jobs:
     permissions: { contents: read }
     steps:
       - uses: actions/checkout@v4
-        with: { ref: "${{ github.sha }}", path: proyecto, persist-credentials: false }
+        with: { ref: "${{ inputs.base }}", path: proyecto, persist-credentials: false, fetch-depth: 0 }
       - uses: actions/checkout@v4
         with: { repository: stork-tech-dev/stork-agents, path: motor, persist-credentials: false }
       - name: Traer el intento anterior
@@ -36,6 +38,8 @@ jobs:
         if: inputs.intento == '3'
         uses: actions/download-artifact@v4
         with: { name: supervisor, path: supervisor }
+      - uses: actions/download-artifact@v4
+        with: { name: tarea, path: pedido }
       - name: Instalar Claude Code
         run: |
           curl -fsSL https://claude.ai/install.sh | bash -s stable
@@ -51,12 +55,13 @@ jobs:
       - name: Preparar el entorno del proyecto
         working-directory: proyecto
         run: if [ -f .github/stork/preparar.sh ]; then bash .github/stork/preparar.sh; fi
+      - name: Sumar las partes anteriores
+        working-directory: proyecto
+        env: { PARTIDA: "${{ inputs.partida }}" }
+        run: git checkout -q "$PARTIDA"
       - name: Armar la tarea
-        env:
-          TITULO: ${{ github.event.issue.title }}
-          CUERPO: ${{ github.event.issue.body }}
         run: |
-          printf 'Tarea: %s\n\n%s\n' "$TITULO" "$CUERPO" > tarea.md
+          printf 'Tarea: %s\n\n%s\n' "$(cat pedido/titulo)" "$(cat pedido/cuerpo)" > tarea.md
           if [ -d anterior ]; then
             if [ -s anterior/cambio.patch ] && [ ! -f anterior/rechazado ]; then git -C proyecto apply "$PWD/anterior/cambio.patch"; fi
             printf '\nHubo un intento anterior; si no fue rechazado, sus cambios ya están aplicados. Final del registro:\n' >> tarea.md
@@ -98,9 +103,10 @@ jobs:
           fi
       - name: Armar el parche
         working-directory: proyecto
+        env: { PARTIDA: "${{ inputs.partida }}" }
         run: |
           git add -A
-          git diff --cached --binary "$GITHUB_SHA" > ../salida/cambio.patch
+          git diff --cached --binary "$PARTIDA" > ../salida/cambio.patch
       - uses: actions/upload-artifact@v4
         with: { name: "programado-${{ inputs.intento }}", path: salida }
 
@@ -113,7 +119,7 @@ jobs:
       ok: ${{ steps.fin.outputs.ok }}
     steps:
       - uses: actions/checkout@v4
-        with: { ref: "${{ github.sha }}", path: proyecto, persist-credentials: false }
+        with: { ref: "${{ inputs.partida }}", path: proyecto, persist-credentials: false }
       - uses: actions/checkout@v4
         with: { repository: stork-tech-dev/stork-agents, path: motor, persist-credentials: false }
       - uses: actions/download-artifact@v4
@@ -153,13 +159,15 @@ jobs:
       veredicto: ${{ steps.fin.outputs.veredicto }}
     steps:
       - uses: actions/checkout@v4
-        with: { ref: "${{ github.sha }}", path: proyecto, persist-credentials: false }
+        with: { ref: "${{ inputs.partida }}", path: proyecto, persist-credentials: false }
       - uses: actions/checkout@v4
         with: { repository: stork-tech-dev/stork-agents, path: motor, persist-credentials: false }
       - uses: actions/download-artifact@v4
         with: { name: "programado-${{ inputs.intento }}", path: salida }
       - uses: actions/download-artifact@v4
         with: { name: "intento-${{ inputs.intento }}", path: intento }
+      - uses: actions/download-artifact@v4
+        with: { name: tarea, path: pedido }
       - name: Aplicar el parche
         working-directory: proyecto
         run: git apply --index ../salida/cambio.patch
@@ -183,11 +191,10 @@ jobs:
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.claude_token }}
           DISABLE_AUTOUPDATER: "1"
-          TITULO: ${{ github.event.issue.title }}
-          CUERPO: ${{ github.event.issue.body }}
         run: |
           mkdir -p ../revision
-          bash ../motor/scripts/qa.sh ../intento/tests.log ../revision/qa.json
+          TITULO="$(cat ../pedido/titulo)" CUERPO="$(cat ../pedido/cuerpo)" \
+            bash ../motor/scripts/qa.sh ../intento/tests.log ../revision/qa.json
       - id: fin
         env:
           BLOQUEADO: ${{ steps.estado.outputs.bloqueado }}

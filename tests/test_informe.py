@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from informe import informe  # noqa: E402
+from informe import corridas_de, informe  # noqa: E402
 
 
 def corrida(texto, **extra):
@@ -71,6 +71,10 @@ class Informe(unittest.TestCase):
                     "supervisor/estado": "falta\n"}) as d:
             t = informe(d, 1, [])
         self.assertIn("## Supervisor: falta algo tuyo\nFalta la clave", t)
+
+    def test_consumo_del_arquitecto(self):
+        with armar({"arquitecto/claude.json": corrida("plan")}) as d:
+            self.assertEqual([rol for rol, _ in corridas_de(d)], ["Arquitecto"])
 
     def test_sin_datos_y_sin_token(self):
         with armar({"programado-1/claude.json": corrida("sk-ant-oat01-AbC_123-x")}) as d:

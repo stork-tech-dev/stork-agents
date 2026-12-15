@@ -10,7 +10,9 @@ def decidir(ok1, v1, ok2, v2, ok3=False, v3=""):
     return None
 
 
-def supervisar(ok1, v1, ok2, v2):
+def supervisar(ok1, v1, ok2, v2, usados=0):
+    if usados >= 2:
+        return False
     elegido = decidir(ok1, v1, ok2, v2)
     return elegido is None or (v1, v2)[elegido[0] - 1] == "observaciones"
 
@@ -28,10 +30,11 @@ def partida(ok1, ok2, rechazado1, rechazado2):
 
 def principal(args):
     if args[0] == "supervisar":
-        carpeta, ok1, v1, ok2, v2 = args[1:]
+        carpeta, ok1, v1, ok2, v2, *usados = args[1:]
         ok1, ok2 = ok1 == "true", ok2 == "true"
         rechazados = [Path(carpeta, f"intento-{n}", "rechazado").exists() for n in (1, 2)]
-        print(f"hacer={'true' if supervisar(ok1, v1, ok2, v2) else 'false'}")
+        hacer = supervisar(ok1, v1, ok2, v2, int(usados[0]) if usados else 0)
+        print(f"hacer={'true' if hacer else 'false'}")
         print(f"anterior={partida(ok1, ok2, *rechazados)}")
         return 0
     ok1, v1, ok2, v2, ok3, v3 = args
