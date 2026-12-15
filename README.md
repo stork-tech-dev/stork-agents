@@ -42,3 +42,7 @@ El QA recibe las que aplican al cambio (alcanza con que coincida una de las dos;
    Opcionales, para que el agente pueda probar mientras programa: `preparar.sh` (arma el entorno) y `tests.md` (cómo correr los tests sin Docker).
 2. `.github/workflows/stork.yml`: copiar el de Gestion-base.
 3. Secreto `CLAUDE_CODE_OAUTH_TOKEN`, etiquetas `dev`, `dev:sonnet`, `bloqueada` y permiso para que Actions abra PRs.
+
+## Avisos por Telegram
+Un bot te avisa cuando hay un plan para revisar, un PR para revisar o en borrador, o una tarea bloqueada. Solo manda título, número y enlace.
+Por proyecto: secretos `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID`, y en `stork.yml`, dentro de `secrets:`, `telegram_token: ${{ secrets.TELEGRAM_BOT_TOKEN }}` y `telegram_chat: ${{ secrets.TELEGRAM_CHAT_ID }}`. Sin ellos no avisa y todo sigue andando.

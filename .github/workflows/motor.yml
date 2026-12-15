@@ -5,6 +5,8 @@ on:
       max_por_dia: { type: number, default: 6 }
     secrets:
       claude_token: { required: true }
+      telegram_token: { required: false }
+      telegram_chat: { required: false }
 
 jobs:
   cupo:
@@ -250,6 +252,8 @@ jobs:
        needs.tercero.outputs.ok == 'true')
     runs-on: ubuntu-24.04
     permissions: { contents: write, pull-requests: write, issues: write }
+    outputs:
+      borrador: ${{ steps.pub.outputs.borrador }}
     env:
       GH_TOKEN: ${{ github.token }}
       NUMERO: ${{ github.event.issue.number }}
@@ -261,6 +265,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { path: corridas }
       - name: Publicar la rama y el PR
+        id: pub
         working-directory: proyecto
         env:
           TITULO: ${{ github.event.issue.title }}
@@ -276,6 +281,7 @@ jobs:
           set -eo pipefail
           decision=$(python3 ../motor/scripts/decidir.py "$OK1" "$V1" "$OK2" "$V2" "$OK3" "$V3")
           read -r n en_borrador <<< "$decision"
+          echo "borrador=$en_borrador" >> "$GITHUB_OUTPUT"
           # El parche se toma de antes de los tests, que podrían haber reescrito intento-N.
           git apply --index "../corridas/programado-$n/cambio.patch"
           git diff --cached --raw --no-renames | python3 ../motor/scripts/validar.py
@@ -309,6 +315,9 @@ jobs:
        needs.tercero.outputs.ok == 'true')
     runs-on: ubuntu-24.04
     permissions: { contents: write, pull-requests: write, issues: write, actions: write }
+    outputs:
+      fin: ${{ steps.parte.outputs.fin }}
+      borrador: ${{ steps.parte.outputs.borrador }}
     env:
       GH_TOKEN: ${{ github.token }}
       NUMERO: ${{ github.event.issue.number || github.event.inputs.issue }}
@@ -329,6 +338,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { path: corridas }
       - name: Commitear la parte y seguir
+        id: parte
         working-directory: proyecto
         run: |
           set -eo pipefail
@@ -352,11 +362,14 @@ jobs:
           total=$(jq '.partes | length' ../corridas/tarea/plan.json)
           if [ "$qa" = aprobado ] && [ "$k" -lt "$total" ]; then
             gh workflow run stork.yml --repo "$GITHUB_REPOSITORY" --ref "$RAMA_BASE" -f issue="$NUMERO"
+            echo "fin=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           git log --format='%B%x00' "$BASE..HEAD" > ../log
           borrador=$(python3 ../motor/scripts/plan.py pr ../corridas/tarea/plan.json ../log ../pr.md)
+          echo "fin=true" >> "$GITHUB_OUTPUT"
+          echo "borrador=$borrador" >> "$GITHUB_OUTPUT"
           if [ "$borrador" = si ]; then
             printf '\nPendiente de revisión: #%s\n' "$NUMERO" >> ../pr.md
           else
@@ -430,3 +443,47 @@ jobs:
             gh pr create --repo "$GITHUB_REPOSITORY" --base "$RAMA_BASE" --head "$rama" --draft \
               --title "#$NUMERO $(gh issue view "$NUMERO" --repo "$GITHUB_REPOSITORY" --json title --jq .title)" --body-file pr.md
           fi
+
+  avisar:
+    needs: [inicio, arquitecto, publicar_plan, publicar, publicar_parte, bloqueada]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    permissions: { issues: read, pull-requests: read }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NUMERO: ${{ github.event.issue.number || github.event.inputs.issue }}
+      TOKEN: ${{ secrets.telegram_token }}
+      CHAT: ${{ secrets.telegram_chat }}
+      PLAN: ${{ needs.publicar_plan.result }}
+      PUBLICAR: ${{ needs.publicar.result }}
+      BORRADOR: ${{ needs.publicar.outputs.borrador }}
+      PARTE: ${{ needs.publicar_parte.result }}
+      FIN: ${{ needs.publicar_parte.outputs.fin }}
+      BORRADOR_PARTE: ${{ needs.publicar_parte.outputs.borrador }}
+      BLOQUEADA: ${{ needs.bloqueada.result }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: stork-tech-dev/stork-agents, path: motor, persist-credentials: false }
+      - name: Avisar por Telegram
+        continue-on-error: true   # el aviso es un extra: nunca rompe la corrida
+        run: |
+          [ -n "$TOKEN" ] && [ -n "$CHAT" ] || exit 0
+          evento=""; con_pr="no"
+          if [ "$PLAN" = success ]; then evento="plan"
+          elif [ "$PUBLICAR" = success ]; then con_pr="si"; evento="pr"; [ "$BORRADOR" = si ] && evento="borrador"
+          elif [ "$PARTE" = success ] && [ "$FIN" = true ]; then con_pr="si"; evento="pr"; [ "$BORRADOR_PARTE" = si ] && evento="borrador"
+          elif [ "$BLOQUEADA" = success ]; then evento="bloqueada"
+          fi
+          [ -n "$evento" ] || exit 0
+          titulo=$(gh issue view "$NUMERO" --repo "$GITHUB_REPOSITORY" --json title --jq .title)
+          if [ "$con_pr" = si ]; then
+            url=$(gh pr view "agent/$NUMERO" --repo "$GITHUB_REPOSITORY" --json url --jq .url)
+          else
+            url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/issues/$NUMERO"
+          fi
+          texto=$(python3 motor/scripts/avisar.py "$evento" "$NUMERO" "$titulo" "$url")
+          # El token entra por la entrada estándar de curl, no por los argumentos.
+          printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$TOKEN" |
+            curl -sS --fail --max-time 20 -K - \
+              --data-urlencode "chat_id=$CHAT" --data-urlencode "text=$texto" \
+              --data-urlencode "disable_web_page_preview=true" >/dev/null
