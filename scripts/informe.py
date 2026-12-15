@@ -23,14 +23,14 @@ def _json(ruta):
 
 
 def corridas_de(carpeta):
-    salida = []
-    for n in (1, 2):
-        for rol, nombre in ((f"Desarrollo {n}", f"programado-{n}/claude.json"),
-                            (f"QA {n}", f"revision-{n}/qa.json")):
-            ruta = Path(carpeta) / nombre
-            if ruta.is_file():
-                salida.append((rol, _json(ruta)))
-    return salida
+    filas = []
+    for n in (1, 2, 3):
+        if n == 3:
+            filas.append(("Supervisor", "supervisor/supervisor.json"))
+        filas += [(f"Desarrollo {n}", f"programado-{n}/claude.json"),
+                  (f"QA {n}", f"revision-{n}/qa.json")]
+    return [(rol, _json(Path(carpeta) / nombre)) for rol, nombre in filas
+            if (Path(carpeta) / nombre).is_file()]
 
 
 def _fila(rol, datos):
@@ -66,8 +66,14 @@ def informe(carpeta, n, archivos):
     observaciones = _leer(carpeta / f"revision-{n}/observaciones.md").strip()
     if observaciones:
         partes.append(observaciones[:3000])
-    if n == 1 and (carpeta / "programado-2").is_dir():
-        partes.append("El segundo intento no pasó los tests o fue rechazado: este PR es el primero.")
+    posteriores = [m for m in (2, 3) if m > n and (carpeta / f"programado-{m}").is_dir()]
+    if posteriores:
+        partes.append(f"El intento {posteriores[-1]} no pasó los tests o fue rechazado: "
+                      f"este PR es el intento {n}.")
+    diagnostico = _leer(carpeta / "supervisor/diagnostico.md").strip()
+    if diagnostico:
+        falta = _leer(carpeta / "supervisor/estado").strip() == "falta"
+        partes += ["## Supervisor: falta algo tuyo" if falta else "## Supervisor", diagnostico]
     partes += ["## Evidencia",
                f"Última línea de los tests: `{ultimas[-1] if ultimas else 'sin datos'}`",
                "## Consumo", tabla(corridas_de(carpeta))]

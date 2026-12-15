@@ -41,14 +41,81 @@ jobs:
     uses: ./.github/workflows/intento.yml
     with:
       intento: "2"
+      anterior: "1"
       modelo: ${{ github.event.label.name == 'dev:sonnet' && 'opus' || 'sonnet' }}
     secrets: { claude_token: "${{ secrets.claude_token }}" }
 
-  publicar:
+  supervisor:
     needs: [primero, segundo]
+    # Si segundo no corrió o falló por infraestructura, no hay nada que diagnosticar.
+    if: ${{ !cancelled() && needs.segundo.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions: { contents: read }
+    outputs:
+      estado: ${{ steps.fin.outputs.estado }}
+      anterior: ${{ steps.decidir.outputs.anterior }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ github.sha }}", path: proyecto, persist-credentials: false }
+      - uses: actions/checkout@v4
+        with: { repository: stork-tech-dev/stork-agents, path: motor, persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { path: corridas }
+      - name: ¿Hace falta?
+        id: decidir
+        env:
+          OK1: ${{ needs.primero.outputs.ok }}
+          V1: ${{ needs.primero.outputs.veredicto }}
+          OK2: ${{ needs.segundo.outputs.ok }}
+          V2: ${{ needs.segundo.outputs.veredicto }}
+        run: python3 motor/scripts/decidir.py supervisar corridas "$OK1" "$V1" "$OK2" "$V2" >> "$GITHUB_OUTPUT"
+      - name: Instalar Claude Code
+        if: steps.decidir.outputs.hacer == 'true'
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash -s stable
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Diagnosticar
+        if: steps.decidir.outputs.hacer == 'true'
+        continue-on-error: true
+        timeout-minutes: 15
+        working-directory: proyecto
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.claude_token }}
+          DISABLE_AUTOUPDATER: "1"
+          TITULO: ${{ github.event.issue.title }}
+          CUERPO: ${{ github.event.issue.body }}
+        run: |
+          mkdir -p ../salida
+          bash ../motor/scripts/supervisor.sh ../corridas ../salida/supervisor.json
+      - name: Leer el diagnóstico
+        id: fin
+        if: steps.decidir.outputs.hacer == 'true'
+        run: |
+          mkdir -p salida
+          estado=$(python3 motor/scripts/diagnostico.py salida/supervisor.json salida/diagnostico.md)
+          echo "$estado" | tee salida/estado
+          echo "estado=$estado" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.decidir.outputs.hacer == 'true'
+        with: { name: supervisor, path: salida }
+
+  tercero:
+    needs: supervisor
+    if: ${{ !cancelled() && needs.supervisor.outputs.estado == 'intentar' }}
+    uses: ./.github/workflows/intento.yml
+    with:
+      intento: "3"
+      modelo: sonnet
+      anterior: ${{ needs.supervisor.outputs.anterior }}
+    secrets: { claude_token: "${{ secrets.claude_token }}" }
+
+  publicar:
+    needs: [primero, segundo, supervisor, tercero]
     if: >-
       !cancelled() &&
-      (needs.primero.outputs.ok == 'true' || needs.segundo.outputs.ok == 'true')
+      (needs.primero.outputs.ok == 'true' || needs.segundo.outputs.ok == 'true' ||
+       needs.tercero.outputs.ok == 'true')
     runs-on: ubuntu-24.04
     permissions: { contents: write, pull-requests: write, issues: write }
     env:
@@ -71,9 +138,11 @@ jobs:
           V1: ${{ needs.primero.outputs.veredicto }}
           OK2: ${{ needs.segundo.outputs.ok }}
           V2: ${{ needs.segundo.outputs.veredicto }}
+          OK3: ${{ needs.tercero.outputs.ok }}
+          V3: ${{ needs.tercero.outputs.veredicto }}
         run: |
           set -eo pipefail
-          decision=$(python3 ../motor/scripts/decidir.py "$OK1" "$V1" "$OK2" "$V2")
+          decision=$(python3 ../motor/scripts/decidir.py "$OK1" "$V1" "$OK2" "$V2" "$OK3" "$V3")
           read -r n en_borrador <<< "$decision"
           # El parche se toma de antes de los tests, que podrían haber reescrito intento-N.
           git apply --index "../corridas/programado-$n/cambio.patch"
@@ -101,19 +170,29 @@ jobs:
           gh issue edit "$NUMERO" --remove-label "$LABEL"
 
   bloqueada:
-    needs: [cupo, primero, segundo]
+    needs: [cupo, primero, segundo, supervisor, tercero]
     if: >-
       !cancelled() && needs.cupo.result != 'skipped' &&
-      needs.primero.outputs.ok != 'true' && needs.segundo.outputs.ok != 'true'
+      needs.primero.outputs.ok != 'true' && needs.segundo.outputs.ok != 'true' &&
+      needs.tercero.outputs.ok != 'true'
     runs-on: ubuntu-24.04
-    permissions: { issues: write }
+    permissions: { issues: write, actions: read }
     steps:
+      - uses: actions/download-artifact@v4
+        continue-on-error: true   # solo existe si entró el supervisor
+        with: { name: supervisor, path: supervisor }
       - env:
           GH_TOKEN: ${{ github.token }}
           NUMERO: ${{ github.event.issue.number }}
           LABEL: ${{ github.event.label.name }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          gh issue comment "$NUMERO" --repo "$GITHUB_REPOSITORY" \
-            --body "BLOQUEADO: no se logró un cambio con los tests en verde (o se alcanzó el máximo diario). Detalle: $RUN_URL"
+          {
+            echo "BLOQUEADO: no se logró un cambio con los tests en verde (o se alcanzó el máximo diario). Detalle: $RUN_URL"
+            if [ -s supervisor/diagnostico.md ]; then
+              printf '\n## Supervisor\n\n'
+              cat supervisor/diagnostico.md
+            fi
+          } > comentario.md
+          gh issue comment "$NUMERO" --repo "$GITHUB_REPOSITORY" --body-file comentario.md
           gh issue edit "$NUMERO" --repo "$GITHUB_REPOSITORY" --add-label bloqueada --remove-label "$LABEL"

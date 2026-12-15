@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from decidir import decidir  # noqa: E402
+from decidir import decidir, partida, supervisar  # noqa: E402
 
 
 class Decidir(unittest.TestCase):
@@ -22,6 +22,41 @@ class Decidir(unittest.TestCase):
         ]
         for entrada, esperado in casos:
             self.assertEqual(decidir(*entrada), esperado, entrada)
+
+    def test_con_tercer_intento(self):
+        casos = [
+            ((True, "observaciones", True, "observaciones", True, "aprobado"), (3, False)),
+            ((False, "", False, "", True, "observaciones"), (3, True)),
+            ((True, "observaciones", False, "", False, ""), (1, True)),   # el tercero rompió
+            ((False, "", False, "", False, ""), None),
+        ]
+        for entrada, esperado in casos:
+            self.assertEqual(decidir(*entrada), esperado, entrada)
+
+    def test_cuando_entra_el_supervisor(self):
+        casos = [
+            ((False, "", False, ""), True),
+            ((True, "observaciones", False, ""), True),
+            ((True, "observaciones", True, "observaciones"), True),
+            ((False, "", True, "observaciones"), True),
+            ((True, "observaciones", True, "aprobado"), False),
+            ((False, "", True, "aprobado"), False),
+            ((False, "", True, "sin-revisar"), False),   # el QA no observó nada
+            ((False, "", True, "omitido"), False),
+        ]
+        for entrada, esperado in casos:
+            self.assertEqual(supervisar(*entrada), esperado, entrada)
+
+    def test_desde_donde_sigue(self):
+        casos = [
+            ((True, True, False, False), 2),
+            ((True, False, False, False), 1),    # el que pasa los tests gana al más nuevo
+            ((False, False, False, False), 2),
+            ((False, False, False, True), 1),
+            ((False, False, True, True), 0),
+        ]
+        for entrada, esperado in casos:
+            self.assertEqual(partida(*entrada), esperado, entrada)
 
 
 if __name__ == "__main__":

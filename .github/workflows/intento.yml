@@ -4,6 +4,7 @@ on:
     inputs:
       intento: { type: string, required: true }
       modelo: { type: string, required: true }
+      anterior: { type: string, default: "" }   # intento desde el que se sigue; "" o "0" = desde la base
     secrets:
       claude_token: { required: true }
     outputs:
@@ -23,14 +24,18 @@ jobs:
       - uses: actions/checkout@v4
         with: { repository: stork-tech-dev/stork-agents, path: motor, persist-credentials: false }
       - name: Traer el intento anterior
-        if: inputs.intento == '2'
+        if: inputs.anterior != '' && inputs.anterior != '0'
         uses: actions/download-artifact@v4
-        with: { name: intento-1, path: anterior }
+        with: { name: "intento-${{ inputs.anterior }}", path: anterior }
       - name: Traer las observaciones del QA
-        if: inputs.intento == '2'
-        continue-on-error: true   # no existen si el primer intento no pasó los tests
+        if: inputs.anterior != '' && inputs.anterior != '0'
+        continue-on-error: true   # no existen si ese intento no pasó los tests
         uses: actions/download-artifact@v4
-        with: { name: revision-1, path: anterior-qa }
+        with: { name: "revision-${{ inputs.anterior }}", path: anterior-qa }
+      - name: Traer el diagnóstico del supervisor
+        if: inputs.intento == '3'
+        uses: actions/download-artifact@v4
+        with: { name: supervisor, path: supervisor }
       - name: Instalar Claude Code
         run: |
           curl -fsSL https://claude.ai/install.sh | bash -s stable
@@ -60,6 +65,10 @@ jobs:
               printf '\nEl QA revisó ese intento. Corregí estas observaciones:\n' >> tarea.md
               cat anterior-qa/observaciones.md >> tarea.md
             fi
+          fi
+          if [ -s supervisor/diagnostico.md ]; then
+            printf '\nEl supervisor analizó los intentos anteriores. Seguí estas instrucciones:\n' >> tarea.md
+            cat supervisor/diagnostico.md >> tarea.md
           fi
       - name: Ejecutar el agente
         working-directory: proyecto

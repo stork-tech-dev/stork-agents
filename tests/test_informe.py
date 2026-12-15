@@ -44,10 +44,33 @@ class Informe(unittest.TestCase):
                     "revision-1/veredicto": "observaciones\n",
                     "revision-1/observaciones.md": "- falta un test"}) as d:
             t = informe(d, 1, ["backend/tests/test_x.py"])
-        for esperado in ["QA: OBSERVACIONES", "- falta un test", "segundo intento no pasó",
+        for esperado in ["QA: OBSERVACIONES", "- falta un test", "El intento 2 no pasó",
                          "| Desarrollo 2 |", "Revisar con cuidado", "backend/tests/test_x.py"]:
             self.assertIn(esperado, t)
         self.assertNotIn("Corregido.", t)
+
+    def test_tercer_intento_con_supervisor(self):
+        with armar({"programado-1/claude.json": corrida("Uno."),
+                    "programado-2/claude.json": corrida("Dos."),
+                    "supervisor/supervisor.json": corrida("INTENTAR"),
+                    "supervisor/diagnostico.md": "1. Usar la otra función",
+                    "supervisor/estado": "intentar\n",
+                    "programado-3/claude.json": corrida("Tres."),
+                    "revision-3/qa.json": corrida("APROBADO"),
+                    "revision-3/veredicto": "aprobado\n"}) as d:
+            t = informe(d, 3, [])
+        for esperado in ["Tres.", "## Supervisor\n", "1. Usar la otra función",
+                         "| Supervisor |", "| Desarrollo 3 |", "| QA 3 |"]:
+            self.assertIn(esperado, t)
+        self.assertLess(t.index("| Supervisor |"), t.index("| Desarrollo 3 |"))
+        self.assertNotIn("no pasó los tests", t)
+
+    def test_supervisor_pide_algo(self):
+        with armar({"programado-1/claude.json": corrida("Uno."),
+                    "supervisor/diagnostico.md": "Falta la clave",
+                    "supervisor/estado": "falta\n"}) as d:
+            t = informe(d, 1, [])
+        self.assertIn("## Supervisor: falta algo tuyo\nFalta la clave", t)
 
     def test_sin_datos_y_sin_token(self):
         with armar({"programado-1/claude.json": corrida("sk-ant-oat01-AbC_123-x")}) as d:

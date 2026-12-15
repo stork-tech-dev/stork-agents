@@ -3,12 +3,16 @@
 Etiquetá un issue con `dev` (Haiku, reintenta con Sonnet) o `dev:sonnet` (Sonnet, reintenta con Opus).
 El agente programa, se corren los tests, un QA (Sonnet) revisa y se abre un PR. El merge lo hacés vos.
 
-Si el QA tiene observaciones, el agente corrige una vez. Hay como mucho dos desarrollos por tarea.
+Si el QA tiene observaciones, el agente corrige una vez. Hay como mucho dos desarrollos por tarea, más uno del supervisor.
 El PR sale en **borrador** (y no cierra el issue) si el QA no lo aprobó, no pudo revisarlo o el agente no terminó la tarea.
 
 El PR muestra cuánto consumió cada corrida. Resumen de las últimas: `python3 scripts/consumo.py dueño/repo`.
 
 Etiquetá de a uno: GitHub guarda una sola corrida en espera por proyecto y cancela las demás.
+
+## Supervisor
+
+Si una tarea no pasa los tests en dos intentos, o el QA sigue observando, Opus la analiza en solo lectura. Si puede resolverse, hay un último desarrollo con Sonnet, con tests y QA. Si falta algo tuyo, lo dice en el PR o en el issue. Entra una sola vez por tarea.
 
 ## Qué no puede cambiar el agente
 `.github/`, `.claude/`, `CLAUDE.md`, archivos `.env` y los de despliegue (`Dockerfile`, `.dockerignore`, compose, Railway, `Procfile`, `deploy/`). Un parche que los toque se rechaza.
