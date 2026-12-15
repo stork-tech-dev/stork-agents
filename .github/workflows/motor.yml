@@ -452,6 +452,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       NUMERO: ${{ github.event.issue.number || github.event.inputs.issue }}
+      REPO_ID: ${{ github.repository_id }}
       TOKEN: ${{ secrets.telegram_token }}
       CHAT: ${{ secrets.telegram_chat }}
       PLAN: ${{ needs.publicar_plan.result }}
@@ -476,14 +477,19 @@ jobs:
           fi
           [ -n "$evento" ] || exit 0
           titulo=$(gh issue view "$NUMERO" --repo "$GITHUB_REPOSITORY" --json title --jq .title)
+          sha=""; numero_boton="$NUMERO"
           if [ "$con_pr" = si ]; then
             url=$(gh pr view "agent/$NUMERO" --repo "$GITHUB_REPOSITORY" --json url --jq .url)
+            numero_boton=$(gh pr view "agent/$NUMERO" --repo "$GITHUB_REPOSITORY" --json number --jq .number)
+            sha=$(gh pr view "agent/$NUMERO" --repo "$GITHUB_REPOSITORY" --json headRefOid --jq '.headRefOid[0:7]')
           else
             url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/issues/$NUMERO"
           fi
           texto=$(python3 motor/scripts/avisar.py "$evento" "$NUMERO" "$titulo" "$url")
+          botones=$(python3 motor/scripts/avisar.py botones "$evento" "$REPO_ID" "$numero_boton" "$url" "$sha")
           # El token entra por la entrada estándar de curl, no por los argumentos.
           printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$TOKEN" |
             curl -sS --fail --max-time 20 -K - \
               --data-urlencode "chat_id=$CHAT" --data-urlencode "text=$texto" \
-              --data-urlencode "disable_web_page_preview=true" >/dev/null
+              --data-urlencode "disable_web_page_preview=true" \
+              --data-urlencode "reply_markup=$botones" >/dev/null

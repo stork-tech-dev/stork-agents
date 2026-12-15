@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from avisar import mensaje  # noqa: E402
+from avisar import botones, mensaje  # noqa: E402
 
 
 class Avisar(unittest.TestCase):
@@ -25,6 +25,20 @@ class Avisar(unittest.TestCase):
     def test_momento_desconocido(self):
         with self.assertRaises(KeyError):
             mensaje("otro", "1", "t", "u")
+
+    def test_botones_de_cada_momento(self):
+        def etiquetas(evento, sha=""):
+            filas = botones(evento, "77", "24", "https://x/y", sha)["inline_keyboard"]
+            return [(b["text"], b.get("callback_data") or b["url"]) for b in filas[0]]
+        self.assertEqual(etiquetas("plan"), [("Ejecutar", "e:77:24:"), ("Descartar", "d:77:24:"), ("Ver", "https://x/y")])
+        self.assertEqual(etiquetas("pr", "8e609bf"), [("Mergear", "m:77:24:8e609bf"), ("Ver", "https://x/y")])
+        self.assertEqual(etiquetas("borrador"), [("Ver", "https://x/y")])
+        self.assertEqual(etiquetas("bloqueada"), [("Reintentar", "r:77:24:"), ("Descartar", "d:77:24:"), ("Ver", "https://x/y")])
+
+    def test_los_botones_caben_en_64_bytes(self):
+        for fila in botones("pr", "1128812345678", "123456", "https://x/y", "8e609bf")["inline_keyboard"]:
+            for b in fila:
+                self.assertLessEqual(len(b.get("callback_data", "").encode()), 64)
 
 
 if __name__ == "__main__":
