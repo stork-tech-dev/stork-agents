@@ -11,6 +11,8 @@ import costos  # noqa: E402
 LITERAL = ("<!-- stork-costos:eyJ2IjoxLCJwYXNvcyI6W3siZXRhcGEiOiJwcm9ncmFtYXIiLCJwYXJ0ZSI6MCwiaW50ZW50byI6MSwiY29ycmlkYSI6IjEwMCIsImhvcmEiOiIyMDI2LTEyLTE3VDEzOjA5OjAwKzAwOjAwIiwibW9kZWxvIjoiaGFpa3UiLCJ0b2tlbnNfaW4iOjEyMDAsInRva2Vuc19vdXQiOjMwMCwidXNkIjowLjAyLCJtcyI6NjAwMDAsInJlc3VsdGFkbyI6ImZhbGxvIn1dfQ== -->")
 PASO = {"etapa": "programar", "parte": 0, "intento": 1, "corrida": "100", "hora": "2026-12-17T13:09:00+00:00",
         "modelo": "haiku", "tokens_in": 1200, "tokens_out": 300, "usd": 0.02, "ms": 60000, "resultado": "fallo"}
+# Contrato con stork-server: el mismo texto está en sus tests.
+LITERAL_DETALLE = "<!-- stork-costos:eyJ2IjoxLCJwYXNvcyI6W3siZXRhcGEiOiJxYSIsInBhcnRlIjowLCJpbnRlbnRvIjoxLCJjb3JyaWRhIjoiMTAwIiwiaG9yYSI6IjIwMjYtMTItMTdUMTM6MTA6MDArMDA6MDAiLCJtb2RlbG8iOiJzb25uZXQiLCJ0b2tlbnNfaW4iOjkwMCwidG9rZW5zX291dCI6MTAwLCJ1c2QiOjAuMDYsIm1zIjo0NTAwMCwicmVzdWx0YWRvIjoib2JzZXJ2YWNpb25lcyIsImRldGFsbGUiOiJGYWx0YSB2YWxpZGFyIGVsIGVtYWlsIHZhY1x1MDBlZG8uIn1dfQ== -->"
 
 
 def claude(modelo="claude-haiku-4-5-20251001", usd=0.02):
@@ -91,6 +93,32 @@ class Costos(unittest.TestCase):
         vacia = self.carpeta({})
         self.assertEqual(costos.main(["anotar", vacia, "no-existe", str(Path(vacia) / "s.md"), "1", "", "", ""]), 0)
         self.assertFalse((Path(vacia) / "s.md").exists())
+
+    def test_contrato_con_detalle(self):
+        self.assertEqual(costos.leer(LITERAL_DETALLE)[0]["detalle"], "Falta validar el email vacío.")
+
+    def test_qa_y_supervisor_guardan_detalle_recortado(self):
+        c = self.carpeta({"programado-1/claude.json": claude(), "revision-1/qa.json": claude(),
+                          "revision-1/veredicto": "observaciones", "revision-1/observaciones.md": "x" * 2000,
+                          "supervisor/supervisor.json": claude(), "supervisor/diagnostico.md": "Falta una clave.\n"})
+        pasos = {p["etapa"]: p for p in costos.pasos_de(c, {1: "true"}, 9, "h")}
+        self.assertEqual(len(pasos["qa"]["detalle"]), 1500)
+        self.assertEqual(pasos["supervisor"]["detalle"], "Falta una clave.")
+        self.assertNotIn("detalle", pasos["programar"])
+
+    def test_sin_texto_no_hay_detalle(self):
+        c = self.carpeta({"revision-1/qa.json": claude(), "revision-1/observaciones.md": ""})
+        self.assertNotIn("detalle", costos.pasos_de(c, {}, 9, "h")[0])
+
+    def test_el_comentario_grande_pierde_los_detalles_mas_viejos(self):
+        pasos = [dict(PASO, corrida=str(n), detalle="x" * 1500) for n in range(40)]
+        cuerpo = costos.comentario(pasos)
+        leidos = costos.leer(cuerpo)
+        self.assertLessEqual(len(cuerpo), costos.LIMITE_COMENTARIO)
+        self.assertEqual(len(leidos), 40)
+        self.assertNotIn("detalle", leidos[0])
+        self.assertIn("detalle", leidos[-1])
+        self.assertIn("detalle", pasos[0])  # no se modifica la lista recibida
 
 
 if __name__ == "__main__":

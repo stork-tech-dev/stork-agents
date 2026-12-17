@@ -7,6 +7,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 MARCA = "<!-- stork-costos:"
+LIMITE_DETALLE = 1500
+LIMITE_COMENTARIO = 60000  # GitHub corta en 65536
 
 
 def _texto(ruta):
@@ -48,6 +50,13 @@ def entrada(datos, etapa, parte, intento, corrida, hora, resultado):
             "ms": int(datos.get("duration_ms") or 0), "resultado": resultado}
 
 
+def _con_detalle(paso, ruta):
+    texto = _texto(ruta)
+    if texto:
+        paso["detalle"] = texto[:LIMITE_DETALLE]
+    return paso
+
+
 def pasos_de(carpeta, ok, corrida, hora):
     """ok: {1: 'true'|'false'|'', ...} resultado de cada intento (los `ok` de los trabajos del motor)."""
     c = Path(carpeta)
@@ -63,11 +72,13 @@ def pasos_de(carpeta, ok, corrida, hora):
             pasos.append(entrada(_json(c / f"programado-{n}/claude.json"), "programar", parte, n, corrida, hora,
                                  "ok" if ok.get(n) == "true" else "fallo"))
         if (c / f"revision-{n}/qa.json").is_file():
-            pasos.append(entrada(_json(c / f"revision-{n}/qa.json"), "qa", parte, n, corrida, hora,
-                                 _texto(c / f"revision-{n}/veredicto") or "omitido"))
+            paso = entrada(_json(c / f"revision-{n}/qa.json"), "qa", parte, n, corrida, hora,
+                           _texto(c / f"revision-{n}/veredicto") or "omitido")
+            pasos.append(_con_detalle(paso, c / f"revision-{n}/observaciones.md"))
     if (c / "supervisor/supervisor.json").is_file():
-        pasos.append(entrada(_json(c / "supervisor/supervisor.json"), "supervisor", parte, 0, corrida, hora,
-                             _texto(c / "supervisor/estado") or "sin-diagnostico"))
+        paso = entrada(_json(c / "supervisor/supervisor.json"), "supervisor", parte, 0, corrida, hora,
+                       _texto(c / "supervisor/estado") or "sin-diagnostico")
+        pasos.append(_con_detalle(paso, c / "supervisor/diagnostico.md"))
     return pasos
 
 
@@ -80,7 +91,7 @@ def agregar(pasos, nuevos):
     return [p for p in pasos if _clave(p) not in claves] + list(nuevos)
 
 
-def comentario(pasos):
+def _armar(pasos):
     codigo = base64.b64encode(json.dumps({"v": 1, "pasos": pasos}, separators=(",", ":")).encode()).decode()
     filas = ["| Paso | Parte | Intento | Modelo | Tokens | US$ equiv. |", "|---|---|---|---|---|---|"]
     for p in pasos:
@@ -89,6 +100,17 @@ def comentario(pasos):
     total = sum(p["usd"] for p in pasos)
     return "\n".join([f"{MARCA}{codigo} -->", "## Costos (equivalente al precio de la API, no lo facturado)", "",
                       *filas, "", f"**Total: US$ {total:.2f}**"])
+
+
+def comentario(pasos):
+    pasos = [dict(p) for p in pasos]
+    cuerpo = _armar(pasos)
+    for paso in pasos:  # los más viejos primero
+        if len(cuerpo) <= LIMITE_COMENTARIO:
+            break
+        if paso.pop("detalle", None) is not None:
+            cuerpo = _armar(pasos)
+    return cuerpo
 
 
 def leer(cuerpo):
