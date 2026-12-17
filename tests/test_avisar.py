@@ -41,5 +41,29 @@ class Avisar(unittest.TestCase):
                 self.assertLessEqual(len(b.get("callback_data", "").encode()), 64)
 
 
+class Riesgo(unittest.TestCase):
+    def test_sombra_bajo(self):
+        self.assertEqual(mensaje("sombra_bajo", "12", "Algo", "https://x/1"),
+                         "Riesgo bajo: lo habría fusionado solo: #12 Algo\nhttps://x/1")
+
+    def test_riesgo_alto_con_motivos(self):
+        texto = mensaje("riesgo_alto", "12", "Algo", "https://x/1", "Cambia dependencias; Borra archivos de tests")
+        self.assertEqual(texto, "Decidí vos: #12 Algo\nMotivo: Cambia dependencias; Borra archivos de tests\nhttps://x/1")
+
+    def test_motivos_sin_caracteres_de_control_y_acotados(self):
+        texto = mensaje("riesgo_alto", "1", "A", "u", "a\nb\x00c" + "x" * 500)
+        self.assertNotIn("\x00", texto)
+        self.assertEqual(len(texto.splitlines()[1]), len("Motivo: ") + 300)
+
+    def test_fusionada(self):
+        self.assertEqual(mensaje("fusionada", "12", "Algo", "u"), "Fusionada sola: #12 Algo\nu")
+
+    def test_botones(self):
+        mergear = {"text": "Mergear", "callback_data": "m:7:9:abc1234"}
+        for evento in ("sombra_bajo", "riesgo_alto"):
+            self.assertEqual(botones(evento, "7", "9", "https://x", "abc1234")["inline_keyboard"][0], [mergear, {"text": "Ver", "url": "https://x"}])
+        self.assertEqual(botones("fusionada", "7", "9", "https://x")["inline_keyboard"][0], [{"text": "Ver", "url": "https://x"}])
+
+
 if __name__ == "__main__":
     unittest.main()

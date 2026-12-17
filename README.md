@@ -41,6 +41,18 @@ El QA recibe las que aplican al cambio (alcanza con que coincida una de las dos;
 
 Al terminar cada corrida, el trabajo `costos` anota en el issue un comentario del bot con una fila por paso (arquitecto, programar, QA, supervisor): modelo, tokens y dinero. Es el precio equivalente de la API, no lo que se factura en el plan Pro. Cada corrida suma o reemplaza sus filas en el mismo comentario. Las tareas anteriores a este cambio no tienen datos. Si algo falla, no rompe la corrida (`continue-on-error`).
 
+## Riesgo y fusión automática
+
+Cuando un PR está listo, el job `riesgo` lo clasifica en `bajo` o `alto` con código, nunca con un agente: mira los archivos del PR y si el PR es borrador, si intervino el supervisor o si viene de un plan. Es **alto** si toca migraciones o base de datos, autenticación, permisos o secretos, dependencias, borra tests, cambia código sin tocar tests, supera 8 archivos o 300 líneas, o no se pudo leer algo. El PR queda con la etiqueta `riesgo:bajo` o `riesgo:alto` y el issue con un comentario que explica los motivos.
+
+El parámetro `merge_auto` de `stork.yml` decide qué pasa:
+- `apagado`: nada.
+- `sombra` (por defecto): avisa por Telegram "lo habría fusionado solo" (riesgo bajo) o "Decidí vos" con el motivo (riesgo alto). No fusiona.
+- `activo`: con riesgo bajo fusiona solo (squash) y avisa. Con riesgo alto, igual que en sombra.
+
+Cada proyecto puede sumar reglas en `.github/stork/riesgo.json` (se lee de la rama base):
+`{"alto": ["^app/pagos/"], "max_archivos": 6, "max_lineas": 200}`.
+
 ## Sumar un proyecto
 1. `.github/stork/tests.sh`: corre los tests para verificar (puede usar Docker).
    Opcionales, para que el agente pueda probar mientras programa: `preparar.sh` (arma el entorno) y `tests.md` (cómo correr los tests sin Docker).

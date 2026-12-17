@@ -3,6 +3,7 @@ on:
   workflow_call:
     inputs:
       max_por_dia: { type: number, default: 6 }
+      merge_auto: { type: string, default: sombra }   # apagado | sombra | activo
     secrets:
       claude_token: { required: true }
       telegram_token: { required: false }
@@ -444,6 +445,70 @@ jobs:
               --title "#$NUMERO $(gh issue view "$NUMERO" --repo "$GITHUB_REPOSITORY" --json title --jq .title)" --body-file pr.md
           fi
 
+  riesgo:
+    needs: [inicio, supervisor, publicar, publicar_parte]
+    if: >-
+      !cancelled() && inputs.merge_auto != 'apagado' &&
+      (needs.publicar.result == 'success' ||
+       (needs.publicar_parte.result == 'success' && needs.publicar_parte.outputs.fin == 'true'))
+    runs-on: ubuntu-24.04
+    permissions: { contents: write, pull-requests: write, issues: write }
+    outputs:
+      evento: ${{ steps.r.outputs.evento }}
+      motivos: ${{ steps.r.outputs.motivos }}
+      pr: ${{ steps.r.outputs.pr }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NUMERO: ${{ github.event.issue.number || github.event.inputs.issue }}
+      MODO: ${{ inputs.merge_auto }}
+      PLAN: ${{ needs.inicio.outputs.modo == 'parte' }}
+      SUPERVISOR: ${{ needs.supervisor.result == 'success' }}
+    steps:
+      # Las reglas del proyecto se leen de la rama base, nunca de la del agente.
+      - uses: actions/checkout@v4
+        with: { ref: "${{ github.sha }}", path: proyecto, persist-credentials: false }
+      - uses: actions/checkout@v4
+        with: { repository: stork-tech-dev/stork-agents, path: motor, persist-credentials: false }
+      - name: Calcular el riesgo y decidir
+        id: r
+        run: |
+          set -eo pipefail
+          pr=$(gh pr view "agent/$NUMERO" --repo "$GITHUB_REPOSITORY" --json number,isDraft,headRefOid)
+          n=$(jq -r .number <<< "$pr"); borrador=$(jq -r .isDraft <<< "$pr"); sha=$(jq -r .headRefOid <<< "$pr")
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$n/files" --paginate | jq -s 'add // []' > archivos.json || echo '[]' > archivos.json
+          banderas=""
+          if [ "$borrador" = true ]; then banderas="$banderas --borrador"; fi
+          if [ "$SUPERVISOR" = true ]; then banderas="$banderas --supervisor"; fi
+          if [ "$PLAN" = true ]; then banderas="$banderas --plan"; fi
+          if [ -f proyecto/.github/stork/riesgo.json ]; then banderas="$banderas --extras proyecto/.github/stork/riesgo.json"; fi
+          # shellcheck disable=SC2086  # las banderas se separan a propósito
+          python3 motor/scripts/riesgo.py evaluar archivos.json $banderas > resultado.json
+          nivel=$(jq -r .nivel resultado.json); fusion=false
+          # Solo con riesgo bajo y modo activo; --match-head-commit evita fusionar algo que cambió después de evaluarlo.
+          if [ "$MODO" = activo ] && [ "$nivel" = bajo ]; then
+            if gh pr merge "$n" --repo "$GITHUB_REPOSITORY" --squash --match-head-commit "$sha"; then
+              fusion=true
+            else
+              jq '.nivel = "alto" | .motivos += ["No se pudo fusionar sola"]' resultado.json > otro.json && mv otro.json resultado.json
+              nivel=alto
+            fi
+          fi
+          modo_real=sombra; if [ "$MODO" = activo ]; then modo_real=activo; fi
+          otro=alto; if [ "$nivel" = alto ]; then otro=bajo; fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$n/labels" -f "labels[]=riesgo:$nivel" > /dev/null
+          gh api --method DELETE "repos/$GITHUB_REPOSITORY/issues/$n/labels/riesgo:$otro" > /dev/null 2>&1 || true
+          python3 motor/scripts/riesgo.py comentario resultado.json "$sha" "$modo_real" "$fusion" > comentario.md
+          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$NUMERO/comments" --paginate \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- stork-riesgo:"))) | .id' | head -n1)
+          if [ -n "$id" ]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@comentario.md > /dev/null
+          else
+            gh issue comment "$NUMERO" --repo "$GITHUB_REPOSITORY" --body-file comentario.md
+          fi
+          evento=riesgo_alto
+          if [ "$fusion" = true ]; then evento=fusionada; elif [ "$nivel" = bajo ]; then evento=sombra_bajo; fi
+          { echo "evento=$evento"; echo "pr=$n"; echo "motivos=$(jq -r '.motivos | join("; ")' resultado.json)"; } >> "$GITHUB_OUTPUT"
+
   costos:
     needs: [cupo, inicio, arquitecto, primero, segundo, supervisor, tercero]
     if: ${{ !cancelled() && needs.cupo.result != 'skipped' }}
@@ -479,7 +544,7 @@ jobs:
           fi
 
   avisar:
-    needs: [inicio, arquitecto, publicar_plan, publicar, publicar_parte, bloqueada]
+    needs: [inicio, arquitecto, publicar_plan, publicar, publicar_parte, bloqueada, riesgo]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     permissions: { issues: read, pull-requests: read }
@@ -496,6 +561,10 @@ jobs:
       FIN: ${{ needs.publicar_parte.outputs.fin }}
       BORRADOR_PARTE: ${{ needs.publicar_parte.outputs.borrador }}
       BLOQUEADA: ${{ needs.bloqueada.result }}
+      RIESGO: ${{ needs.riesgo.result }}
+      EVENTO_RIESGO: ${{ needs.riesgo.outputs.evento }}
+      MOTIVOS: ${{ needs.riesgo.outputs.motivos }}
+      PR_RIESGO: ${{ needs.riesgo.outputs.pr }}
     steps:
       - uses: actions/checkout@v4
         with: { repository: stork-tech-dev/stork-agents, path: motor, persist-credentials: false }
@@ -509,17 +578,23 @@ jobs:
           elif [ "$PARTE" = success ] && [ "$FIN" = true ]; then con_pr="si"; evento="pr"; [ "$BORRADOR_PARTE" = si ] && evento="borrador"
           elif [ "$BLOQUEADA" = success ]; then evento="bloqueada"
           fi
+          if [ "$RIESGO" = success ] && [ -n "$EVENTO_RIESGO" ]; then
+            evento="$EVENTO_RIESGO"; con_pr="si"
+          elif [ "$RIESGO" = failure ]; then
+            evento="riesgo_alto"; con_pr="si"; MOTIVOS="No se pudo calcular el riesgo"
+          fi
           [ -n "$evento" ] || exit 0
+          ref="${PR_RIESGO:-agent/$NUMERO}"
           titulo=$(gh issue view "$NUMERO" --repo "$GITHUB_REPOSITORY" --json title --jq .title)
           sha=""; numero_boton="$NUMERO"
           if [ "$con_pr" = si ]; then
-            url=$(gh pr view "agent/$NUMERO" --repo "$GITHUB_REPOSITORY" --json url --jq .url)
-            numero_boton=$(gh pr view "agent/$NUMERO" --repo "$GITHUB_REPOSITORY" --json number --jq .number)
-            sha=$(gh pr view "agent/$NUMERO" --repo "$GITHUB_REPOSITORY" --json headRefOid --jq '.headRefOid[0:7]')
+            url=$(gh pr view "$ref" --repo "$GITHUB_REPOSITORY" --json url --jq .url)
+            numero_boton=$(gh pr view "$ref" --repo "$GITHUB_REPOSITORY" --json number --jq .number)
+            sha=$(gh pr view "$ref" --repo "$GITHUB_REPOSITORY" --json headRefOid --jq '.headRefOid[0:7]')
           else
             url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/issues/$NUMERO"
           fi
-          texto=$(python3 motor/scripts/avisar.py "$evento" "$NUMERO" "$titulo" "$url")
+          texto=$(python3 motor/scripts/avisar.py "$evento" "$NUMERO" "$titulo" "$url" "$MOTIVOS")
           botones=$(python3 motor/scripts/avisar.py botones "$evento" "$REPO_ID" "$numero_boton" "$url" "$sha")
           # El token entra por la entrada estándar de curl, no por los argumentos.
           printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$TOKEN" |

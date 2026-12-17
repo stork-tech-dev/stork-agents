@@ -1,18 +1,22 @@
-"""Texto de los avisos de Telegram. Solo viaja título, número y enlace."""
+"""Texto de los avisos de Telegram. Viaja título, número, enlace y, a veces, motivos de riesgo (frases fijas del motor)."""
 import json
 import re
 import sys
 
-ETIQUETAS = {"plan": "Plan para revisar", "pr": "PR listo",
-             "borrador": "PR en borrador", "bloqueada": "Bloqueada"}
+ETIQUETAS = {"plan": "Plan para revisar", "pr": "PR listo", "borrador": "PR en borrador", "bloqueada": "Bloqueada",
+             "sombra_bajo": "Riesgo bajo: lo habría fusionado solo", "riesgo_alto": "Decidí vos", "fusionada": "Fusionada sola"}
 
 
-def mensaje(evento, numero, titulo, url):
+def mensaje(evento, numero, titulo, url, motivos=""):
     limpio = re.sub(r"[\x00-\x1f\x7f]+", " ", titulo).strip()[:100]
-    return f"{ETIQUETAS[evento]}: #{numero} {limpio}\n{url}"
+    texto = f"{ETIQUETAS[evento]}: #{numero} {limpio}"
+    if motivos:
+        texto += "\nMotivo: " + re.sub(r"[\x00-\x1f\x7f]+", " ", motivos).strip()[:300]
+    return f"{texto}\n{url}"
 
 ACCIONES = {"plan": [("Ejecutar", "e"), ("Descartar", "d")], "pr": [("Mergear", "m")],
-            "borrador": [], "bloqueada": [("Reintentar", "r"), ("Descartar", "d")]}
+            "borrador": [], "bloqueada": [("Reintentar", "r"), ("Descartar", "d")],
+            "sombra_bajo": [("Mergear", "m")], "riesgo_alto": [("Mergear", "m")], "fusionada": []}
 
 
 def botones(evento, repo_id, numero, url, sha=""):
