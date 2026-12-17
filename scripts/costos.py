@@ -54,6 +54,8 @@ def pasos_de(carpeta, ok, corrida, hora):
     k = _json(c / "tarea/plan.json").get("k")
     parte = k if isinstance(k, int) else 0
     pasos = []
+    if (c / "ficha/claude.json").is_file():
+        pasos.append(entrada(_json(c / "ficha/claude.json"), "ficha", 0, 1, corrida, hora, "ok"))
     if (c / "arquitecto/claude.json").is_file():
         pasos.append(entrada(_json(c / "arquitecto/claude.json"), "arquitecto", 0, 1, corrida, hora, "ok"))
     for n in (1, 2, 3):

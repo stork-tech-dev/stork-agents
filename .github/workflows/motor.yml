@@ -4,6 +4,7 @@ on:
     inputs:
       max_por_dia: { type: number, default: 6 }
       merge_auto: { type: string, default: sombra }   # apagado | sombra | activo
+      ficha: { type: boolean, default: false }   # los encargos pasan por una ficha que aprobás antes de construir
     secrets:
       claude_token: { required: true }
       telegram_token: { required: false }
@@ -13,7 +14,7 @@ jobs:
   cupo:
     if: >-
       (github.event_name == 'issues' &&
-       contains(fromJSON('["dev","dev:sonnet","plan","ok"]'), github.event.label.name) &&
+       contains(fromJSON('["dev","dev:sonnet","plan","ok","ficha","aprobada"]'), github.event.label.name) &&
        github.event.sender.login == github.repository_owner &&
        github.event.issue.user.login == github.repository_owner) ||
       (github.event_name == 'workflow_dispatch' &&
@@ -83,7 +84,7 @@ jobs:
 
   inicio:
     needs: cupo
-    if: github.event.label.name != 'plan'
+    if: github.event.label.name != 'plan' && !(github.event.label.name == 'ficha' || (inputs.ficha && contains(fromJSON('["dev","dev:sonnet"]'), github.event.label.name)))
     runs-on: ubuntu-24.04
     permissions: { contents: read, issues: write }
     outputs:
@@ -115,6 +116,28 @@ jobs:
             salida hay=false; exit 0
           fi
           case "$LABEL" in
+            aprobada)
+              gh issue edit "$NUMERO" --repo "$GITHUB_REPOSITORY" --remove-label ficha-lista || true
+              comentario=$(gh api "repos/$GITHUB_REPOSITORY/issues/$NUMERO/comments" --paginate \
+                --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- stork-ficha:")))' \
+                | jq -s 'last')
+              if [ "$comentario" = null ]; then
+                gh issue comment "$NUMERO" --repo "$GITHUB_REPOSITORY" --body "No hay una ficha para aprobar. Poné la etiqueta \`ficha\` primero."
+                gh issue edit "$NUMERO" --repo "$GITHUB_REPOSITORY" --remove-label aprobada || true
+                salida hay=false; exit 0
+              fi
+              jq -r .body <<< "$comentario" > ficha.md
+              if modelos=$(python3 motor/scripts/ficha.py aprobar ficha.md issue.json pedido); then
+                echo "$modelos" >> "$GITHUB_OUTPUT"
+                salida hay=true; salida modo=tarea; salida usados=0
+                salida "partida=$GITHUB_SHA"; salida "base=$GITHUB_SHA"
+              else
+                gh issue comment "$NUMERO" --repo "$GITHUB_REPOSITORY" --body "No se construye: $modelos."
+                gh issue edit "$NUMERO" --repo "$GITHUB_REPOSITORY" --remove-label aprobada || true
+                gh issue edit "$NUMERO" --repo "$GITHUB_REPOSITORY" --add-label ficha-lista || true
+                salida hay=false
+              fi
+              exit 0 ;;
             dev|dev:sonnet)
               jq -r .title issue.json > pedido/titulo
               jq -r .body issue.json > pedido/cuerpo
@@ -393,6 +416,7 @@ jobs:
     needs: [cupo, inicio, arquitecto, primero, segundo, supervisor, tercero]
     if: >-
       !cancelled() && needs.cupo.result != 'skipped' && needs.inicio.outputs.hay != 'false' &&
+      (!(github.event.label.name == 'ficha' || (inputs.ficha && contains(fromJSON('["dev","dev:sonnet"]'), github.event.label.name))) || needs.cupo.result == 'failure') &&
       (github.event.label.name != 'plan' || needs.cupo.result == 'failure' ||
        needs.arquitecto.result == 'failure') &&
       needs.primero.outputs.ok != 'true' && needs.segundo.outputs.ok != 'true' &&
@@ -444,6 +468,84 @@ jobs:
             gh pr create --repo "$GITHUB_REPOSITORY" --base "$RAMA_BASE" --head "$rama" --draft \
               --title "#$NUMERO $(gh issue view "$NUMERO" --repo "$GITHUB_REPOSITORY" --json title --jq .title)" --body-file pr.md
           fi
+
+  ficha:
+    needs: cupo
+    if: (github.event.label.name == 'ficha' || (inputs.ficha && contains(fromJSON('["dev","dev:sonnet"]'), github.event.label.name)))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions: { contents: read, issues: read }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NUMERO: ${{ github.event.issue.number }}
+      OWNER: ${{ github.repository_owner }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ github.sha }}", path: proyecto, persist-credentials: false }
+      - uses: actions/checkout@v4
+        with: { repository: stork-tech-dev/stork-agents, path: motor, persist-credentials: false }
+      - name: Traer las respuestas del dueño
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/issues/$NUMERO/comments" --paginate \
+            --jq ".[] | select(.user.login == \"$OWNER\") | .body" | tail -c 4000 > "$GITHUB_WORKSPACE/respuestas.md"
+      - name: Instalar Claude Code
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash -s stable
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Redactar la ficha
+        working-directory: proyecto
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.claude_token }}
+          DISABLE_AUTOUPDATER: "1"
+          TITULO: ${{ github.event.issue.title }}
+          CUERPO: ${{ github.event.issue.body }}
+          RESPUESTAS: ${{ github.workspace }}/respuestas.md
+        run: |
+          mkdir -p ../salida
+          bash ../motor/scripts/ficha.sh ../salida/claude.json
+      - uses: actions/upload-artifact@v4
+        with: { name: ficha, path: salida }
+
+  publicar_ficha:
+    needs: ficha
+    if: ${{ !cancelled() && needs.ficha.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    permissions: { issues: write }
+    outputs:
+      publicada: ${{ steps.pub.outputs.publicada }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NUMERO: ${{ github.event.issue.number }}
+      ETIQUETA: ${{ github.event.label.name }}
+      TITULO: ${{ github.event.issue.title }}
+      CUERPO: ${{ github.event.issue.body }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: stork-tech-dev/stork-agents, path: motor, persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        continue-on-error: true   # no existe si la ficha falló antes de escribir
+        with: { name: ficha, path: ficha }
+      - name: Publicar la ficha
+        id: pub
+        run: |
+          set -o pipefail
+          if motivo=$(python3 motor/scripts/ficha.py publicar ficha/claude.json comentario.md); then
+            id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$NUMERO/comments" --paginate \
+              --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- stork-ficha:"))) | .id' | head -n1)
+            if [ -n "$id" ]; then
+              gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@comentario.md > /dev/null
+            else
+              gh issue comment "$NUMERO" --repo "$GITHUB_REPOSITORY" --body-file comentario.md
+            fi
+            gh issue edit "$NUMERO" --repo "$GITHUB_REPOSITORY" --add-label ficha-lista
+            echo "publicada=true" >> "$GITHUB_OUTPUT"
+          else
+            gh issue comment "$NUMERO" --repo "$GITHUB_REPOSITORY" \
+              --body "No pude armar una ficha válida: $motivo. Detalle: $RUN_URL"
+            echo "publicada=false" >> "$GITHUB_OUTPUT"
+          fi
+          gh issue edit "$NUMERO" --repo "$GITHUB_REPOSITORY" --remove-label "$ETIQUETA" || true
 
   riesgo:
     needs: [inicio, supervisor, publicar, publicar_parte]
@@ -510,7 +612,7 @@ jobs:
           { echo "evento=$evento"; echo "pr=$n"; echo "motivos=$(jq -r '.motivos | join("; ")' resultado.json)"; } >> "$GITHUB_OUTPUT"
 
   costos:
-    needs: [cupo, inicio, arquitecto, primero, segundo, supervisor, tercero]
+    needs: [cupo, inicio, arquitecto, ficha, primero, segundo, supervisor, tercero]
     if: ${{ !cancelled() && needs.cupo.result != 'skipped' }}
     runs-on: ubuntu-24.04
     continue-on-error: true   # anotar el costo es un extra: nunca rompe la corrida
@@ -544,7 +646,7 @@ jobs:
           fi
 
   avisar:
-    needs: [inicio, arquitecto, publicar_plan, publicar, publicar_parte, bloqueada, riesgo]
+    needs: [inicio, arquitecto, publicar_plan, publicar_ficha, publicar, publicar_parte, bloqueada, riesgo]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     permissions: { issues: read, pull-requests: read }
@@ -555,6 +657,8 @@ jobs:
       TOKEN: ${{ secrets.telegram_token }}
       CHAT: ${{ secrets.telegram_chat }}
       PLAN: ${{ needs.publicar_plan.result }}
+      FICHA: ${{ needs.publicar_ficha.result }}
+      FICHA_OK: ${{ needs.publicar_ficha.outputs.publicada }}
       PUBLICAR: ${{ needs.publicar.result }}
       BORRADOR: ${{ needs.publicar.outputs.borrador }}
       PARTE: ${{ needs.publicar_parte.result }}
@@ -574,6 +678,7 @@ jobs:
           [ -n "$TOKEN" ] && [ -n "$CHAT" ] || exit 0
           evento=""; con_pr="no"
           if [ "$PLAN" = success ]; then evento="plan"
+          elif [ "$FICHA" = success ] && [ "$FICHA_OK" = true ]; then evento="ficha"
           elif [ "$PUBLICAR" = success ]; then con_pr="si"; evento="pr"; [ "$BORRADOR" = si ] && evento="borrador"
           elif [ "$PARTE" = success ] && [ "$FIN" = true ]; then con_pr="si"; evento="pr"; [ "$BORRADOR_PARTE" = si ] && evento="borrador"
           elif [ "$BLOQUEADA" = success ]; then evento="bloqueada"

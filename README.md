@@ -41,6 +41,15 @@ El QA recibe las que aplican al cambio (alcanza con que coincida una de las dos;
 
 Al terminar cada corrida, el trabajo `costos` anota en el issue un comentario del bot con una fila por paso (arquitecto, programar, QA, supervisor): modelo, tokens y dinero. Es el precio equivalente de la API, no lo que se factura en el plan Pro. Cada corrida suma o reemplaza sus filas en el mismo comentario. Las tareas anteriores a este cambio no tienen datos. Si algo falla, no rompe la corrida (`continue-on-error`).
 
+## Ficha y puerta humana
+
+Con `ficha: true` en `stork.yml`, un encargo con etiqueta `dev` o `dev:sonnet` no se construye enseguida: un agente de solo lectura (Sonnet) escribe una ficha con qué se pide, cómo se prueba, dudas y alcance estimado, y te avisa. Antes de escribir lee `.github/stork/memoria.md`, el archivo de decisiones del proyecto que mantenés vos.
+
+- **Aprobar** (botón del aviso o del panel, o la etiqueta `aprobada`) construye con la ficha como especificación. Si editaste el issue después de la ficha, no se construye: pedí otra.
+- **Otra ficha:** respondé las dudas en un comentario y poné la etiqueta `ficha`. También sirve para pedir una ficha en un proyecto que no la tiene prendida.
+- Si la ficha recomienda partir el pedido, usá "Que la planifique el arquitecto" (etiqueta `plan`).
+- El modelo de construcción lo fija el código: Sonnet si pediste `dev:sonnet` o la ficha lo sugiere; si no, Haiku.
+
 ## Riesgo y fusión automática
 
 Cuando un PR está listo, el job `riesgo` lo clasifica en `bajo` o `alto` con código, nunca con un agente: mira los archivos del PR y si el PR es borrador, si intervino el supervisor o si viene de un plan. Es **alto** si toca migraciones o base de datos, autenticación, permisos o secretos, dependencias, borra tests, cambia código sin tocar tests, supera 8 archivos o 300 líneas, o no se pudo leer algo. El PR queda con la etiqueta `riesgo:bajo` o `riesgo:alto` y el issue con un comentario que explica los motivos.

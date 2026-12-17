@@ -65,5 +65,15 @@ class Riesgo(unittest.TestCase):
         self.assertEqual(botones("fusionada", "7", "9", "https://x")["inline_keyboard"][0], [{"text": "Ver", "url": "https://x"}])
 
 
+class Ficha(unittest.TestCase):
+    def test_mensaje(self):
+        self.assertEqual(mensaje("ficha", "12", "Algo", "https://x/1"), "Ficha para revisar: #12 Algo\nhttps://x/1")
+
+    def test_botones(self):
+        fila = botones("ficha", "7", "12", "https://x/1")["inline_keyboard"][0]
+        self.assertEqual(fila, [{"text": "Aprobar", "callback_data": "a:7:12:"}, {"text": "Descartar", "callback_data": "d:7:12:"},
+                                {"text": "Ver", "url": "https://x/1"}])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -55,6 +55,12 @@ class Costos(unittest.TestCase):
         self.assertEqual((pasos["programar"]["parte"], pasos["supervisor"]["resultado"], pasos["supervisor"]["intento"]), (2, "falta", 0))
         self.assertEqual((pasos["arquitecto"]["parte"], pasos["arquitecto"]["modelo"]), (0, "opus"))
 
+    def test_la_ficha_es_un_paso(self):
+        c = self.carpeta({"ficha/claude.json": claude("claude-sonnet-5-5", 0.06)})
+        pasos = costos.pasos_de(c, {}, 9, "h")
+        self.assertEqual([(p["etapa"], p["parte"], p["intento"], p["modelo"], p["resultado"]) for p in pasos],
+                         [("ficha", 0, 1, "sonnet", "ok")])
+
     def test_carpeta_vacia(self):
         self.assertEqual(costos.pasos_de(self.carpeta({}), {}, 1, "h"), [])
 
