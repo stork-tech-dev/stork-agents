@@ -39,7 +39,7 @@ El QA recibe las que aplican al cambio (alcanza con que coincida una de las dos;
 
 ## Costos por tarea
 
-Al terminar cada corrida, el trabajo `costos` anota en el issue un comentario del bot con una fila por paso (arquitecto, programar, QA, supervisor): modelo, tokens y dinero. Es el precio equivalente de la API, no lo que se factura en el plan Pro. Cada corrida suma o reemplaza sus filas en el mismo comentario. Las tareas anteriores a este cambio no tienen datos. Si algo falla, no rompe la corrida (`continue-on-error`).
+Al terminar cada corrida, el trabajo `costos` anota en el issue un comentario del bot con una fila por paso (arquitecto, programar, QA, supervisor): modelo, tokens y dinero. Es el precio equivalente de la API, no lo que se factura en el plan Pro. Cada corrida suma o reemplaza sus filas en el mismo comentario. Las tareas anteriores a este cambio no tienen datos. Si algo falla, no rompe la corrida (`continue-on-error`). Los pasos de QA y supervisor guardan además su texto (hasta 1500 caracteres) para que el panel lo muestre.
 
 ## Ficha y puerta humana
 
