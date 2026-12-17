@@ -590,6 +590,8 @@ jobs:
           if [ "$MODO" = activo ] && [ "$nivel" = bajo ]; then
             if gh pr merge "$n" --repo "$GITHUB_REPOSITORY" --squash --match-head-commit "$sha"; then
               fusion=true
+              # GitHub no cierra el issue cuando el merge lo hace el token del workflow: se cierra acá.
+              gh issue close "$NUMERO" --repo "$GITHUB_REPOSITORY" --reason completed || true
             else
               jq '.nivel = "alto" | .motivos += ["No se pudo fusionar sola"]' resultado.json > otro.json && mv otro.json resultado.json
               nivel=alto
