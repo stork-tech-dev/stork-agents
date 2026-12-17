@@ -134,7 +134,7 @@ jobs:
               else
                 gh issue comment "$NUMERO" --repo "$GITHUB_REPOSITORY" --body "No se construye: $modelos."
                 gh issue edit "$NUMERO" --repo "$GITHUB_REPOSITORY" --remove-label aprobada || true
-                gh issue edit "$NUMERO" --repo "$GITHUB_REPOSITORY" --add-label ficha-lista || true
+                gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$NUMERO/labels" -f "labels[]=ficha-lista" > /dev/null || true
                 salida hay=false
               fi
               exit 0 ;;
@@ -538,7 +538,7 @@ jobs:
             else
               gh issue comment "$NUMERO" --repo "$GITHUB_REPOSITORY" --body-file comentario.md
             fi
-            gh issue edit "$NUMERO" --repo "$GITHUB_REPOSITORY" --add-label ficha-lista
+            gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$NUMERO/labels" -f "labels[]=ficha-lista" > /dev/null
             echo "publicada=true" >> "$GITHUB_OUTPUT"
           else
             gh issue comment "$NUMERO" --repo "$GITHUB_REPOSITORY" \
