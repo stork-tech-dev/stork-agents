@@ -1,0 +1,91 @@
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import costos  # noqa: E402
+
+# Contrato con stork-server (app/panel/costos.py): el mismo texto está en sus tests.
+LITERAL = ("<!-- stork-costos:eyJ2IjoxLCJwYXNvcyI6W3siZXRhcGEiOiJwcm9ncmFtYXIiLCJwYXJ0ZSI6MCwiaW50ZW50byI6MSwiY29ycmlkYSI6IjEwMCIsImhvcmEiOiIyMDI2LTEyLTE3VDEzOjA5OjAwKzAwOjAwIiwibW9kZWxvIjoiaGFpa3UiLCJ0b2tlbnNfaW4iOjEyMDAsInRva2Vuc19vdXQiOjMwMCwidXNkIjowLjAyLCJtcyI6NjAwMDAsInJlc3VsdGFkbyI6ImZhbGxvIn1dfQ== -->")
+PASO = {"etapa": "programar", "parte": 0, "intento": 1, "corrida": "100", "hora": "2026-12-17T13:09:00+00:00",
+        "modelo": "haiku", "tokens_in": 1200, "tokens_out": 300, "usd": 0.02, "ms": 60000, "resultado": "fallo"}
+
+
+def claude(modelo="claude-haiku-4-5-20251001", usd=0.02):
+    return {"total_cost_usd": usd, "duration_ms": 60000,
+            "usage": {"input_tokens": 1000, "cache_read_input_tokens": 200, "output_tokens": 300},
+            "modelUsage": {modelo: {"costUSD": usd}}}
+
+
+class Costos(unittest.TestCase):
+    def carpeta(self, archivos):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        for ruta, datos in archivos.items():
+            p = Path(tmp.name) / ruta
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(datos if isinstance(datos, str) else json.dumps(datos), encoding="utf-8")
+        return tmp.name
+
+    def test_modelo_corto(self):
+        self.assertEqual(costos.modelo_corto({"claude-haiku-4-5-20251001": {"costUSD": 1}}), "haiku")
+        self.assertEqual(costos.modelo_corto({"claude-haiku-4-5": {"costUSD": 1}, "claude-opus-5-5": {"costUSD": 3}}), "opus")
+        self.assertEqual(costos.modelo_corto({}), "")
+        self.assertEqual(costos.modelo_corto({"otro-modelo": {}}), "otro-modelo")
+
+    def test_entrada_suma_tokens_y_redondea(self):
+        e = costos.entrada(claude(), "qa", 0, 2, 7, "2026-12-17T10:00:00+00:00", "aprobado")
+        self.assertEqual((e["tokens_in"], e["tokens_out"], e["usd"], e["corrida"], e["modelo"]), (1200, 300, 0.02, "7", "haiku"))
+
+    def test_tarea_simple_con_reintento(self):
+        c = self.carpeta({"programado-1/claude.json": claude(), "programado-2/claude.json": claude("claude-sonnet-5-5", 0.19),
+                          "revision-2/qa.json": claude("claude-sonnet-5-5", 0.11), "revision-2/veredicto": "aprobado\n"})
+        pasos = costos.pasos_de(c, {1: "false", 2: "true", 3: ""}, 9, "h")
+        self.assertEqual([(p["etapa"], p["intento"], p["resultado"]) for p in pasos],
+                         [("programar", 1, "fallo"), ("programar", 2, "ok"), ("qa", 2, "aprobado")])
+        self.assertEqual({p["parte"] for p in pasos}, {0})
+
+    def test_parte_de_un_plan_y_arquitecto_y_supervisor(self):
+        c = self.carpeta({"tarea/plan.json": {"k": 2}, "programado-1/claude.json": claude(),
+                          "supervisor/supervisor.json": claude("claude-opus-5-5", 0.2), "supervisor/estado": "falta\n",
+                          "arquitecto/claude.json": claude("claude-opus-5-5", 0.4)})
+        pasos = {p["etapa"]: p for p in costos.pasos_de(c, {1: "false"}, 9, "h")}
+        self.assertEqual((pasos["programar"]["parte"], pasos["supervisor"]["resultado"], pasos["supervisor"]["intento"]), (2, "falta", 0))
+        self.assertEqual((pasos["arquitecto"]["parte"], pasos["arquitecto"]["modelo"]), (0, "opus"))
+
+    def test_carpeta_vacia(self):
+        self.assertEqual(costos.pasos_de(self.carpeta({}), {}, 1, "h"), [])
+
+    def test_agregar_reemplaza_sin_duplicar(self):
+        nuevo = dict(PASO, usd=0.5)
+        otro = dict(PASO, corrida="101")
+        self.assertEqual(costos.agregar([PASO], [nuevo]), [nuevo])
+        self.assertEqual(len(costos.agregar([PASO], [otro])), 2)
+
+    def test_comentario_y_leer(self):
+        cuerpo = costos.comentario([PASO])
+        self.assertTrue(cuerpo.startswith(LITERAL))
+        self.assertEqual(costos.leer(cuerpo), [PASO])
+        self.assertIn("US$ 0.02", cuerpo)
+
+    def test_leer_contrato(self):
+        self.assertEqual(costos.leer(LITERAL), [PASO])
+
+    def test_leer_dañado_o_ajeno(self):
+        for texto in ["", "hola", "<!-- stork-costos:@@@ -->", "<!-- stork-costos:e30= -->"]:
+            self.assertEqual(costos.leer(texto), [], texto)
+
+    def test_cli(self):
+        c = self.carpeta({"programado-1/claude.json": claude(), "existente.md": costos.comentario([PASO])})
+        salida = Path(c) / "salida.md"
+        self.assertEqual(costos.main(["anotar", c, str(Path(c) / "existente.md"), str(salida), "200", "true", "", ""]), 0)
+        self.assertEqual(len(costos.leer(salida.read_text())), 2)
+        vacia = self.carpeta({})
+        self.assertEqual(costos.main(["anotar", vacia, "no-existe", str(Path(vacia) / "s.md"), "1", "", "", ""]), 0)
+        self.assertFalse((Path(vacia) / "s.md").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

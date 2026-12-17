@@ -444,6 +444,40 @@ jobs:
               --title "#$NUMERO $(gh issue view "$NUMERO" --repo "$GITHUB_REPOSITORY" --json title --jq .title)" --body-file pr.md
           fi
 
+  costos:
+    needs: [cupo, inicio, arquitecto, primero, segundo, supervisor, tercero]
+    if: ${{ !cancelled() && needs.cupo.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    continue-on-error: true   # anotar el costo es un extra: nunca rompe la corrida
+    permissions: { issues: write }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NUMERO: ${{ github.event.issue.number || github.event.inputs.issue }}
+      OK1: ${{ needs.primero.outputs.ok }}
+      OK2: ${{ needs.segundo.outputs.ok }}
+      OK3: ${{ needs.tercero.outputs.ok }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: stork-tech-dev/stork-agents, path: motor, persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        continue-on-error: true   # una corrida sin artefactos no anota nada
+        with: { path: corridas }
+      - name: Anotar el costo de cada paso
+        run: |
+          set -eo pipefail
+          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$NUMERO/comments" --paginate \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- stork-costos:"))) | .id' | head -n1)
+          : > existente.md
+          if [ -n "$id" ]; then gh api "repos/$GITHUB_REPOSITORY/issues/comments/$id" --jq .body > existente.md; fi
+          mkdir -p corridas
+          python3 motor/scripts/costos.py anotar corridas existente.md nuevo.md "$GITHUB_RUN_ID" "$OK1" "$OK2" "$OK3"
+          [ -s nuevo.md ] || exit 0
+          if [ -n "$id" ]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@nuevo.md >/dev/null
+          else
+            gh issue comment "$NUMERO" --repo "$GITHUB_REPOSITORY" --body-file nuevo.md
+          fi
+
   avisar:
     needs: [inicio, arquitecto, publicar_plan, publicar, publicar_parte, bloqueada]
     if: ${{ !cancelled() }}
