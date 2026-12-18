@@ -83,6 +83,17 @@ class Informe(unittest.TestCase):
         self.assertIn("[token oculto]", t)
         self.assertNotIn("sk-ant-", t)
 
+    def test_el_informe_dice_si_levanto(self):
+        with armar({"programado-1/claude.json": corrida("Listo."), "arranque-1/arranca": "no\n",
+                    "arranque-1/arranque.log": "FALLÓ en: esperar la app\n```raro"}) as d:
+            t = informe(d, 1, ["a.py"])
+        self.assertIn("## Arranque: la app NO levanta", t)
+        self.assertIn("FALLÓ en: esperar la app\n'''raro", t)
+        with armar({"programado-1/claude.json": corrida("Listo."), "arranque-1/arranca": "si\n"}) as d:
+            self.assertIn("## Arranque: la app levantó", informe(d, 1, ["a.py"]))
+        with armar({"programado-1/claude.json": corrida("Listo.")}) as d:
+            self.assertNotIn("Arranque", informe(d, 1, ["a.py"]))
+
 
 if __name__ == "__main__":
     unittest.main()

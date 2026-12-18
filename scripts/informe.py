@@ -66,9 +66,15 @@ def informe(carpeta, n, archivos):
     observaciones = _leer(carpeta / f"revision-{n}/observaciones.md").strip()
     if observaciones:
         partes.append(observaciones[:3000])
+    arranca = _leer(carpeta / f"arranque-{n}/arranca").strip()
+    if arranca == "si":
+        partes.append("## Arranque: la app levantó")
+    elif arranca == "no":
+        registro = _leer(carpeta / f"arranque-{n}/arranque.log").strip()[-1500:]
+        partes += ["## Arranque: la app NO levanta", "```", registro.replace("```", "'''"), "```"]
     posteriores = [m for m in (2, 3) if m > n and (carpeta / f"programado-{m}").is_dir()]
     if posteriores:
-        partes.append(f"El intento {posteriores[-1]} no pasó los tests o fue rechazado: "
+        partes.append(f"El intento {posteriores[-1]} no pasó los tests, no levantó la app o fue rechazado: "
                       f"este PR es el intento {n}.")
     diagnostico = _leer(carpeta / "supervisor/diagnostico.md").strip()
     if diagnostico:

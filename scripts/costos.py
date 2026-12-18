@@ -69,8 +69,15 @@ def pasos_de(carpeta, ok, corrida, hora):
         pasos.append(entrada(_json(c / "arquitecto/claude.json"), "arquitecto", 0, 1, corrida, hora, "ok"))
     for n in (1, 2, 3):
         if (c / f"programado-{n}/claude.json").is_file():
-            pasos.append(entrada(_json(c / f"programado-{n}/claude.json"), "programar", parte, n, corrida, hora,
-                                 "ok" if ok.get(n) == "true" else "fallo"))
+            paso = entrada(_json(c / f"programado-{n}/claude.json"), "programar", parte, n, corrida, hora,
+                           "ok" if ok.get(n) == "true" else "fallo")
+            arranque = _texto(c / f"arranque-{n}/arranca")
+            if arranque in ("si", "no"):
+                paso["arranque"] = arranque
+                registro = _texto(c / f"arranque-{n}/arranque.log")[-LIMITE_DETALLE:]
+                if arranque == "no" and registro:
+                    paso["detalle"] = registro
+            pasos.append(paso)
         if (c / f"revision-{n}/qa.json").is_file():
             paso = entrada(_json(c / f"revision-{n}/qa.json"), "qa", parte, n, corrida, hora,
                            _texto(c / f"revision-{n}/veredicto") or "omitido")

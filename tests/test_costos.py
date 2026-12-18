@@ -14,6 +14,9 @@ PASO = {"etapa": "programar", "parte": 0, "intento": 1, "corrida": "100", "hora"
 # Contrato con stork-server: el mismo texto está en sus tests.
 LITERAL_DETALLE = "<!-- stork-costos:eyJ2IjoxLCJwYXNvcyI6W3siZXRhcGEiOiJxYSIsInBhcnRlIjowLCJpbnRlbnRvIjoxLCJjb3JyaWRhIjoiMTAwIiwiaG9yYSI6IjIwMjYtMTItMTdUMTM6MTA6MDArMDA6MDAiLCJtb2RlbG8iOiJzb25uZXQiLCJ0b2tlbnNfaW4iOjkwMCwidG9rZW5zX291dCI6MTAwLCJ1c2QiOjAuMDYsIm1zIjo0NTAwMCwicmVzdWx0YWRvIjoib2JzZXJ2YWNpb25lcyIsImRldGFsbGUiOiJGYWx0YSB2YWxpZGFyIGVsIGVtYWlsIHZhY1x1MDBlZG8uIn1dfQ== -->"
 
+# Contrato con stork-server: el mismo texto está en sus tests.
+LITERAL_ARRANQUE = "<!-- stork-costos:eyJ2IjoxLCJwYXNvcyI6W3siZXRhcGEiOiJwcm9ncmFtYXIiLCJwYXJ0ZSI6MCwiaW50ZW50byI6MSwiY29ycmlkYSI6IjEwMCIsImhvcmEiOiIyMDI2LTEyLTE3VDEzOjEwOjAwKzAwOjAwIiwibW9kZWxvIjoiaGFpa3UiLCJ0b2tlbnNfaW4iOjkwMCwidG9rZW5zX291dCI6MTAwLCJ1c2QiOjAuMDIsIm1zIjo0NTAwMCwicmVzdWx0YWRvIjoib2siLCJhcnJhbnF1ZSI6Im5vIiwiZGV0YWxsZSI6IkZBTExcdTAwZDMgZW46IGVzcGVyYXIgbGEgYXBwIn1dfQ== -->"
+
 
 def claude(modelo="claude-haiku-4-5-20251001", usd=0.02):
     return {"total_cost_usd": usd, "duration_ms": 60000,
@@ -119,6 +122,18 @@ class Costos(unittest.TestCase):
         self.assertNotIn("detalle", leidos[0])
         self.assertIn("detalle", leidos[-1])
         self.assertIn("detalle", pasos[0])  # no se modifica la lista recibida
+
+    def test_contrato_del_arranque(self):
+        self.assertEqual(costos.leer(LITERAL_ARRANQUE)[0]["arranque"], "no")
+
+    def test_el_dev_guarda_si_levanto(self):
+        c = self.carpeta({"programado-1/claude.json": claude(), "arranque-1/arranca": "no\n",
+                          "arranque-1/arranque.log": "a" * 2000 + "FIN",
+                          "programado-2/claude.json": claude(), "arranque-2/arranca": "si\n"})
+        uno, dos = costos.pasos_de(c, {1: "true", 2: "true"}, 9, "h")
+        self.assertEqual((uno["arranque"], len(uno["detalle"]), uno["detalle"][-3:]), ("no", 1500, "FIN"))
+        self.assertEqual(dos["arranque"], "si")
+        self.assertNotIn("detalle", dos)
 
 
 if __name__ == "__main__":
