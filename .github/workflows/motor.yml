@@ -79,6 +79,8 @@ jobs:
           else
             gh issue comment "$NUMERO" --repo "$GITHUB_REPOSITORY" \
               --body "No pude armar un plan válido: $motivo. Detalle: $RUN_URL"
+            # Sin etiqueta la tarea desaparecería del panel: queda bloqueada, con el motivo en el comentario.
+            gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$NUMERO/labels" -f "labels[]=bloqueada" > /dev/null
           fi
           gh issue edit "$NUMERO" --repo "$GITHUB_REPOSITORY" --remove-label plan
 
@@ -555,6 +557,7 @@ jobs:
           else
             gh issue comment "$NUMERO" --repo "$GITHUB_REPOSITORY" \
               --body "No pude armar una ficha válida: $motivo. Detalle: $RUN_URL"
+            gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$NUMERO/labels" -f "labels[]=bloqueada" > /dev/null
             echo "publicada=false" >> "$GITHUB_OUTPUT"
           fi
           gh issue edit "$NUMERO" --repo "$GITHUB_REPOSITORY" --remove-label "$ETIQUETA" || true
