@@ -66,6 +66,16 @@ El parámetro `merge_auto` de `stork.yml` decide qué pasa:
 Cada proyecto puede sumar reglas en `.github/stork/riesgo.json` (se lee de la rama base):
 `{"alto": ["^app/pagos/"], "max_archivos": 6, "max_lineas": 200}`.
 
+## Revisión profunda
+
+Opcional y apagada por defecto: se prende con `revision_profunda: true` en el `with:` de `stork.yml`. Corre solo en los cambios de riesgo alto (y con `merge_auto` distinto de `apagado`, porque sin él no se calcula el riesgo).
+
+Cuatro revisores con Sonnet miran el cambio cada uno desde un ángulo (lógica, seguridad, consistencia y calidad de las pruebas), en paralelo y solo con permiso de lectura. Un aprobador con Opus intenta refutar cada hallazgo con evidencia del código; los que resisten quedan en un comentario `stork-revision` del issue. Ante la duda, el hallazgo queda.
+
+Es informativa: no cambia el riesgo, no reintenta al agente y no decide nada. El panel muestra los hallazgos y el aviso de Telegram trae solo un resumen con números («Revisión: 1 grave, 2 medias, 0 bajas»); los títulos y la evidencia los escribieron agentes y no viajan. Si un revisor o el aprobador fallan, o el cambio supera los 300.000 caracteres, el informe sale «incompleto» y el aviso sale igual.
+
+Cuesta cerca de US$ 0,50 equivalentes por revisión y suma unos 3 a 4 minutos antes del aviso.
+
 ## Sumar un proyecto
 1. `.github/stork/tests.sh`: corre los tests para verificar (puede usar Docker).
    Opcionales, para que el agente pueda probar mientras programa: `preparar.sh` (arma el entorno) y `tests.md` (cómo correr los tests sin Docker).

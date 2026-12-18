@@ -5,6 +5,7 @@ on:
       max_por_dia: { type: number, default: 6 }
       merge_auto: { type: string, default: sombra }   # apagado | sombra | activo
       ficha: { type: boolean, default: false }   # los encargos pasan por una ficha que aprobás antes de construir
+      revision_profunda: { type: boolean, default: false }   # cuatro revisores y un aprobador sobre los cambios de riesgo alto
     secrets:
       claude_token: { required: true }
       telegram_token: { required: false }
@@ -574,6 +575,8 @@ jobs:
       evento: ${{ steps.r.outputs.evento }}
       motivos: ${{ steps.r.outputs.motivos }}
       pr: ${{ steps.r.outputs.pr }}
+      nivel: ${{ steps.r.outputs.nivel }}
+      sha: ${{ steps.r.outputs.sha }}
     env:
       GH_TOKEN: ${{ github.token }}
       NUMERO: ${{ github.event.issue.number || github.event.inputs.issue }}
@@ -628,10 +631,167 @@ jobs:
           fi
           evento=riesgo_alto
           if [ "$fusion" = true ]; then evento=fusionada; elif [ "$nivel" = bajo ]; then evento=sombra_bajo; fi
-          { echo "evento=$evento"; echo "pr=$n"; echo "motivos=$(jq -r '.motivos | join("; ")' resultado.json)"; } >> "$GITHUB_OUTPUT"
+          { echo "evento=$evento"; echo "pr=$n"; echo "nivel=$nivel"; echo "sha=$sha"; echo "motivos=$(jq -r '.motivos | join("; ")' resultado.json)"; } >> "$GITHUB_OUTPUT"
+
+  preparar_revision:
+    needs: riesgo
+    if: ${{ !cancelled() && inputs.revision_profunda && needs.riesgo.result == 'success' && needs.riesgo.outputs.nivel == 'alto' }}
+    runs-on: ubuntu-24.04
+    permissions: { contents: read, issues: read, pull-requests: read }
+    outputs:
+      grande: ${{ steps.p.outputs.grande }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NUMERO: ${{ github.event.issue.number || github.event.inputs.issue }}
+      PR: ${{ needs.riesgo.outputs.pr }}
+    steps:
+      - id: p
+        run: |
+          set -eo pipefail
+          mkdir -p pedido
+          gh pr diff "$PR" --repo "$GITHUB_REPOSITORY" > pedido/cambio.diff
+          grande=false
+          if [ "$(wc -c < pedido/cambio.diff)" -gt 300000 ]; then grande=true; : > pedido/cambio.diff; fi
+          echo "grande=$grande" >> "$GITHUB_OUTPUT"
+          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$NUMERO/comments" --paginate \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- stork-ficha:"))) | .id' | head -n1)
+          : > pedido/ficha.md
+          if [ -n "$id" ]; then gh api "repos/$GITHUB_REPOSITORY/issues/comments/$id" --jq .body | tail -n +2 | head -c 20000 > pedido/ficha.md; fi
+          {
+            gh issue view "$NUMERO" --repo "$GITHUB_REPOSITORY" --json title,body --jq '"Tarea: \(.title)\n\n\(.body)"'
+            if [ -s pedido/ficha.md ]; then printf '\n\n## Ficha\n\n'; cat pedido/ficha.md; fi
+            printf '\n\n## Cambios (diff del PR)\n\n```diff\n'
+            cat pedido/cambio.diff
+            printf '\n```\n'
+          } > pedido/pedido.md
+      - uses: actions/upload-artifact@v4
+        with: { name: pedido-revision, path: pedido/pedido.md }
+
+  revisores:
+    needs: [riesgo, preparar_revision]
+    if: ${{ !cancelled() && needs.preparar_revision.result == 'success' && needs.preparar_revision.outputs.grande != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions: { contents: read }
+    strategy:
+      fail-fast: false
+      matrix:
+        foco: [logica, seguridad, consistencia, pruebas]
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ needs.riesgo.outputs.sha }}", path: proyecto, persist-credentials: false }
+      - uses: actions/checkout@v4
+        with: { repository: stork-tech-dev/stork-agents, path: motor, persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: pedido-revision, path: pedido }
+      - name: Instalar Claude Code
+        continue-on-error: true
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash -s stable
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Revisar
+        continue-on-error: true   # si el revisor falla, el informe sale incompleto
+        timeout-minutes: 15
+        working-directory: proyecto
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.claude_token }}
+          DISABLE_AUTOUPDATER: "1"
+          FOCO: ${{ matrix.foco }}
+        run: |
+          mkdir -p ../salida
+          bash ../motor/scripts/revision.sh "../motor/prompt/revisor-$FOCO.md" sonnet ../pedido/pedido.md ../salida/claude.json
+      - name: Validar lo que dijo
+        env:
+          FOCO: ${{ matrix.foco }}
+        run: |
+          mkdir -p salida
+          [ -f salida/claude.json ] || echo '{}' > salida/claude.json
+          python3 motor/scripts/revision.py validar salida/claude.json "$FOCO" salida/hallazgos.json
+      - uses: actions/upload-artifact@v4
+        with: { name: "revisor-${{ matrix.foco }}", path: salida }
+
+  aprobador:
+    needs: [riesgo, preparar_revision, revisores]
+    if: ${{ !cancelled() && needs.revisores.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ needs.riesgo.outputs.sha }}", path: proyecto, persist-credentials: false }
+      - uses: actions/checkout@v4
+        with: { repository: stork-tech-dev/stork-agents, path: motor, persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: pedido-revision, path: pedido }
+      - uses: actions/download-artifact@v4
+        continue-on-error: true   # sin revisores no hay nada que refutar
+        with: { pattern: "revisor-*", path: rev }
+      - name: Juntar los hallazgos
+        id: unir
+        run: |
+          mkdir -p rev
+          n=$(python3 motor/scripts/revision.py unir rev unidos.json)
+          if [ "$n" -gt 0 ]; then echo "hay=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Instalar Claude Code
+        if: steps.unir.outputs.hay == 'true'
+        continue-on-error: true
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash -s stable
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Refutar
+        if: steps.unir.outputs.hay == 'true'
+        continue-on-error: true   # si el aprobador falla, quedan todos los hallazgos
+        timeout-minutes: 15
+        working-directory: proyecto
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.claude_token }}
+          DISABLE_AUTOUPDATER: "1"
+        run: |
+          mkdir -p ../salida
+          { cat ../pedido/pedido.md; printf '\n\n## Hallazgos a refutar\n\n'; python3 ../motor/scripts/revision.py lista ../unidos.json; } > ../pedido-aprobador.md
+          bash ../motor/scripts/revision.sh ../motor/prompt/aprobador.md opus ../pedido-aprobador.md ../salida/claude.json
+      - uses: actions/upload-artifact@v4
+        if: steps.unir.outputs.hay == 'true'
+        with: { name: aprobador, path: salida/claude.json }
+
+  informe:
+    needs: [riesgo, preparar_revision, revisores, aprobador]
+    if: ${{ !cancelled() && needs.preparar_revision.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    permissions: { issues: write }
+    outputs:
+      resumen: ${{ steps.i.outputs.resumen }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NUMERO: ${{ github.event.issue.number || github.event.inputs.issue }}
+      SHA: ${{ needs.riesgo.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: stork-tech-dev/stork-agents, path: motor, persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with: { pattern: "revisor-*", path: rev }
+      - uses: actions/download-artifact@v4
+        continue-on-error: true   # no existe si no hubo hallazgos o el aprobador falló
+        with: { name: aprobador, path: aprobador }
+      - name: Publicar el informe
+        id: i
+        run: |
+          set -eo pipefail
+          mkdir -p rev aprobador
+          python3 motor/scripts/revision.py unir rev unidos.json > /dev/null
+          resumen=$(python3 motor/scripts/revision.py informe unidos.json aprobador/claude.json "$SHA" revision.json comentario.md)
+          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$NUMERO/comments" --paginate \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- stork-revision:"))) | .id' | head -n1)
+          if [ -n "$id" ]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@comentario.md > /dev/null
+          else
+            gh issue comment "$NUMERO" --repo "$GITHUB_REPOSITORY" --body-file comentario.md
+          fi
+          echo "resumen=$resumen" >> "$GITHUB_OUTPUT"
 
   costos:
-    needs: [cupo, inicio, arquitecto, ficha, primero, segundo, supervisor, tercero]
+    needs: [cupo, inicio, arquitecto, ficha, primero, segundo, supervisor, tercero, revisores, aprobador]
     if: ${{ !cancelled() && needs.cupo.result != 'skipped' }}
     runs-on: ubuntu-24.04
     continue-on-error: true   # anotar el costo es un extra: nunca rompe la corrida
@@ -665,7 +825,7 @@ jobs:
           fi
 
   avisar:
-    needs: [inicio, arquitecto, publicar_plan, publicar_ficha, publicar, publicar_parte, bloqueada, riesgo]
+    needs: [inicio, arquitecto, publicar_plan, publicar_ficha, publicar, publicar_parte, bloqueada, riesgo, informe]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     permissions: { issues: read, pull-requests: read }
@@ -688,6 +848,8 @@ jobs:
       EVENTO_RIESGO: ${{ needs.riesgo.outputs.evento }}
       MOTIVOS: ${{ needs.riesgo.outputs.motivos }}
       PR_RIESGO: ${{ needs.riesgo.outputs.pr }}
+      REVISION: ${{ needs.informe.outputs.resumen }}
+      REVISION_RESULTADO: ${{ needs.informe.result }}
     steps:
       - uses: actions/checkout@v4
         with: { repository: stork-tech-dev/stork-agents, path: motor, persist-credentials: false }
@@ -707,6 +869,7 @@ jobs:
           elif [ "$RIESGO" = failure ]; then
             evento="riesgo_alto"; con_pr="si"; MOTIVOS="No se pudo calcular el riesgo"
           fi
+          if [ "$REVISION_RESULTADO" = failure ]; then REVISION="Revisión incompleta"; fi
           [ -n "$evento" ] || exit 0
           ref="${PR_RIESGO:-agent/$NUMERO}"
           titulo=$(gh issue view "$NUMERO" --repo "$GITHUB_REPOSITORY" --json title --jq .title)
@@ -718,7 +881,7 @@ jobs:
           else
             url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/issues/$NUMERO"
           fi
-          texto=$(python3 motor/scripts/avisar.py "$evento" "$NUMERO" "$titulo" "$url" "$MOTIVOS")
+          texto=$(python3 motor/scripts/avisar.py "$evento" "$NUMERO" "$titulo" "$url" "$MOTIVOS" "$REVISION")
           botones=$(python3 motor/scripts/avisar.py botones "$evento" "$REPO_ID" "$numero_boton" "$url" "$sha")
           # El token entra por la entrada estándar de curl, no por los argumentos.
           printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$TOKEN" |
