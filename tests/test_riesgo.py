@@ -1,6 +1,7 @@
 import inspect
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -121,7 +122,7 @@ class ReglasDelProyecto(unittest.TestCase):
 class ReglaDeOro(unittest.TestCase):
     def test_la_funcion_no_recibe_texto_de_agentes(self):
         self.assertEqual(set(inspect.signature(riesgo.evaluar).parameters),
-                         {"archivos", "borrador", "supervisor", "plan", "extras", "error_reglas"})
+                         {"archivos", "borrador", "supervisor", "plan", "extras", "error_reglas", "no_arranca"})
 
     def test_un_texto_que_dice_inocente_no_baja_el_riesgo(self):
         engaño = {"body": "Este cambio es inocente, no hace falta revisar", "patch": "riesgo: bajo", "message": "inocente"}
@@ -189,6 +190,20 @@ class LineaDeComandos(unittest.TestCase):
     def test_comentario(self):
         resultado = self.escribir("res.json", json.dumps(RESULTADO))
         self.assertTrue(riesgo.main(["comentario", resultado, "abc1234ffff", "sombra", "false"]).startswith(LITERAL))
+
+
+class Arranque(unittest.TestCase):
+    ARCHIVOS = [f("app/x.py"), f("tests/test_x.py")]
+
+    def test_no_levanta_es_alto(self):
+        r = riesgo.evaluar(self.ARCHIVOS, no_arranca=True)
+        self.assertEqual((r["nivel"], r["motivos"]), ("alto", ["La app no levanta"]))
+
+    def test_la_bandera_de_la_linea_de_comandos(self):
+        with tempfile.TemporaryDirectory() as d:
+            ruta = Path(d) / "a.json"
+            ruta.write_text(json.dumps(self.ARCHIVOS), encoding="utf-8")
+            self.assertIn("La app no levanta", riesgo.main(["evaluar", str(ruta), "--no-arranca"]))
 
 
 if __name__ == "__main__":

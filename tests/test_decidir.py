@@ -62,6 +62,21 @@ class Decidir(unittest.TestCase):
         self.assertTrue(supervisar(False, "", False, "", 1))
         self.assertFalse(supervisar(False, "", False, "", 2))
 
+    def test_uno_que_levanta_le_gana_a_uno_que_no(self):
+        casos = [
+            ((True, "no-arranca", False, ""), (1, True)),
+            ((True, "no-arranca", True, "aprobado"), (2, False)),
+            ((True, "observaciones", True, "no-arranca"), (1, True)),
+            ((True, "no-arranca", True, "no-arranca"), (2, True)),
+            ((True, "observaciones", True, "no-arranca", True, "no-arranca"), (1, True)),
+        ]
+        for entrada, esperado in casos:
+            self.assertEqual(decidir(*entrada), esperado, entrada)
+
+    def test_el_supervisor_entra_si_no_levanta(self):
+        self.assertTrue(supervisar(True, "no-arranca", True, "no-arranca"))
+        self.assertFalse(supervisar(True, "no-arranca", True, "aprobado"))
+
 
 if __name__ == "__main__":
     unittest.main()

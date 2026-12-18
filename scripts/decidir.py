@@ -4,17 +4,19 @@ from pathlib import Path
 
 
 def decidir(ok1, v1, ok2, v2, ok3=False, v3=""):
-    for n, ok, v in ((3, ok3, v3), (2, ok2, v2), (1, ok1, v1)):
-        if ok:
-            return n, v != "aprobado"
-    return None
+    """Entre los intentos con tests en verde, uno que levanta le gana a uno que no; entre iguales, el último."""
+    con_tests = [(n, v) for n, ok, v in ((3, ok3, v3), (2, ok2, v2), (1, ok1, v1)) if ok]
+    if not con_tests:
+        return None
+    n, v = next((c for c in con_tests if c[1] != "no-arranca"), con_tests[0])
+    return n, v != "aprobado"
 
 
 def supervisar(ok1, v1, ok2, v2, usados=0):
     if usados >= 2:
         return False
     elegido = decidir(ok1, v1, ok2, v2)
-    return elegido is None or (v1, v2)[elegido[0] - 1] == "observaciones"
+    return elegido is None or (v1, v2)[elegido[0] - 1] in ("observaciones", "no-arranca")
 
 
 def partida(ok1, ok2, rechazado1, rechazado2):

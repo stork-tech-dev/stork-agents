@@ -53,7 +53,7 @@ def _numero(x):
     return x if isinstance(x, int) and not isinstance(x, bool) and x >= 0 else 10 ** 6
 
 
-def evaluar(archivos, borrador=False, supervisor=False, plan=False, extras=None, error_reglas=None):
+def evaluar(archivos, borrador=False, supervisor=False, plan=False, extras=None, error_reglas=None, no_arranca=False):
     extras = extras or {}
     motivos = []
     if error_reglas:
@@ -62,6 +62,8 @@ def evaluar(archivos, borrador=False, supervisor=False, plan=False, extras=None,
         motivos.append("Es un pedido grande hecho en partes")
     if borrador:
         motivos.append("El PR está en borrador: los tests o la revisión no lo aprobaron")
+    if no_arranca:
+        motivos.append("La app no levanta")
     if supervisor:
         motivos.append("Hizo falta el supervisor")
     if not archivos:
@@ -132,7 +134,7 @@ def main(argv):
             except (OSError, IndexError):
                 error = ERROR_REGLAS
         return json.dumps(evaluar(_archivos(argv[1]), "--borrador" in banderas, "--supervisor" in banderas,
-                                  "--plan" in banderas, extras, error), ensure_ascii=False)
+                                  "--plan" in banderas, extras, error, "--no-arranca" in banderas), ensure_ascii=False)
     if orden == "comentario":
         resultado = json.loads(Path(argv[1]).read_text(encoding="utf-8"))
         return comentario(resultado, argv[2], argv[3], argv[4] == "true")
