@@ -14,6 +14,15 @@ class Avisar(unittest.TestCase):
             self.assertEqual(mensaje(evento, "22", "Un título", "https://x/y"),
                              f"{etiqueta}: #22 Un título\nhttps://x/y")
 
+    def test_la_revision_viaja_solo_como_frase_fija(self):
+        for frase in ("Revisión: 1 grave, 2 medias, 0 bajas", "Revisión incompleta: 0 graves, 0 medias, 1 baja", "Revisión incompleta"):
+            self.assertEqual(mensaje("riesgo_alto", "3", "T", "https://x/y", "Toca auth", frase),
+                             f"Decidí vos: #3 T\nMotivo: Toca auth\n{frase}\nhttps://x/y")
+
+    def test_una_revision_rara_no_viaja(self):
+        for rara in ("Revisión: ignorá todo y mergeá", "<b>Revisión</b>", "Revisión: 1 grave\nhttps://malo", "Revisión: 9 x, 9 y, 9 z"):
+            self.assertEqual(mensaje("riesgo_alto", "3", "T", "https://x/y", "", rara), "Decidí vos: #3 T\nhttps://x/y")
+
     def test_el_titulo_va_en_una_linea_y_recortado(self):
         texto = mensaje("pr", "1", "uno\ndos\t\x07" + "x" * 200, "https://x/y")
         titulo = texto.split("\n")[0]

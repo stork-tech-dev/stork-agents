@@ -8,6 +8,7 @@ from pathlib import Path
 
 MARCA = "<!-- stork-costos:"
 LIMITE_DETALLE = 1500
+FOCOS = ("logica", "seguridad", "consistencia", "pruebas")
 LIMITE_COMENTARIO = 60000  # GitHub corta en 65536
 
 
@@ -57,6 +58,10 @@ def _con_detalle(paso, ruta):
     return paso
 
 
+def _resultado(datos):
+    return "ok" if datos.get("subtype") == "success" and not datos.get("is_error") else "fallo"
+
+
 def pasos_de(carpeta, ok, corrida, hora):
     """ok: {1: 'true'|'false'|'', ...} resultado de cada intento (los `ok` de los trabajos del motor)."""
     c = Path(carpeta)
@@ -82,6 +87,15 @@ def pasos_de(carpeta, ok, corrida, hora):
             paso = entrada(_json(c / f"revision-{n}/qa.json"), "qa", parte, n, corrida, hora,
                            _texto(c / f"revision-{n}/veredicto") or "omitido")
             pasos.append(_con_detalle(paso, c / f"revision-{n}/observaciones.md"))
+    for foco in FOCOS:
+        if (c / f"revisor-{foco}/claude.json").is_file():
+            datos = _json(c / f"revisor-{foco}/claude.json")
+            paso = entrada(datos, "revisor", parte, 1, corrida, hora, _resultado(datos))
+            paso["foco"] = foco
+            pasos.append(paso)
+    if (c / "aprobador/claude.json").is_file():
+        datos = _json(c / "aprobador/claude.json")
+        pasos.append(entrada(datos, "aprobador", parte, 1, corrida, hora, _resultado(datos)))
     if (c / "supervisor/supervisor.json").is_file():
         paso = entrada(_json(c / "supervisor/supervisor.json"), "supervisor", parte, 0, corrida, hora,
                        _texto(c / "supervisor/estado") or "sin-diagnostico")
@@ -90,7 +104,7 @@ def pasos_de(carpeta, ok, corrida, hora):
 
 
 def _clave(p):
-    return (p["etapa"], p["parte"], p["intento"], p["corrida"])
+    return (p["etapa"], p["parte"], p["intento"], p["corrida"], p.get("foco", ""))
 
 
 def agregar(pasos, nuevos):

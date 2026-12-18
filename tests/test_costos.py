@@ -66,6 +66,30 @@ class Costos(unittest.TestCase):
         self.assertEqual([(p["etapa"], p["parte"], p["intento"], p["modelo"], p["resultado"]) for p in pasos],
                          [("ficha", 0, 1, "sonnet", "ok")])
 
+    def test_pasos_de_la_revision_profunda(self):
+        with tempfile.TemporaryDirectory() as t:
+            ok = {"subtype": "success", "is_error": False, "total_cost_usd": 0.05, "usage": {"input_tokens": 10, "output_tokens": 5},
+                  "modelUsage": {"claude-sonnet-5-5": {"costUSD": 0.05}}, "duration_ms": 1000}
+            for foco in ("logica", "seguridad"):
+                (Path(t) / f"revisor-{foco}").mkdir()
+                (Path(t) / f"revisor-{foco}" / "claude.json").write_text(json.dumps(ok))
+            (Path(t) / "revisor-pruebas").mkdir()
+            (Path(t) / "revisor-pruebas" / "claude.json").write_text("{}")   # falló
+            (Path(t) / "aprobador").mkdir()
+            (Path(t) / "aprobador" / "claude.json").write_text(json.dumps({**ok, "modelUsage": {"claude-opus-5-5": {"costUSD": 0.2}}}))
+            pasos = costos.pasos_de(t, {}, "9", "2026-12-18T10:00:00Z")
+        revisores = [(p["foco"], p["resultado"]) for p in pasos if p["etapa"] == "revisor"]
+        self.assertEqual(revisores, [("logica", "ok"), ("seguridad", "ok"), ("pruebas", "fallo")])
+        aprobador = next(p for p in pasos if p["etapa"] == "aprobador")
+        self.assertEqual((aprobador["modelo"], aprobador["resultado"]), ("opus", "ok"))
+
+    def test_los_cuatro_revisores_no_se_pisan_al_agregar(self):
+        def paso(foco):
+            return {"etapa": "revisor", "parte": 0, "intento": 1, "corrida": "9", "foco": foco, "usd": 0.05}
+        # Al reanotar un revisor, no se pierden los otros de la misma corrida.
+        resultado = costos.agregar([paso("logica"), paso("seguridad")], [{**paso("logica"), "usd": 0.09}])
+        self.assertEqual(sorted((p["foco"], p["usd"]) for p in resultado), [("logica", 0.09), ("seguridad", 0.05)])
+
     def test_carpeta_vacia(self):
         self.assertEqual(costos.pasos_de(self.carpeta({}), {}, 1, "h"), [])
 
