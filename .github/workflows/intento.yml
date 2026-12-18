@@ -29,6 +29,11 @@ jobs:
         if: inputs.anterior != '' && inputs.anterior != '0'
         uses: actions/download-artifact@v4
         with: { name: "intento-${{ inputs.anterior }}", path: anterior }
+      - name: Traer el arranque del intento anterior
+        if: inputs.anterior != '' && inputs.anterior != '0'
+        continue-on-error: true   # no existe si ese intento no pasó los tests
+        uses: actions/download-artifact@v4
+        with: { name: "arranque-${{ inputs.anterior }}", path: anterior-arranque }
       - name: Traer las observaciones del QA
         if: inputs.anterior != '' && inputs.anterior != '0'
         continue-on-error: true   # no existen si ese intento no pasó los tests
@@ -66,6 +71,10 @@ jobs:
             if [ -s anterior/cambio.patch ] && [ ! -f anterior/rechazado ]; then git -C proyecto apply "$PWD/anterior/cambio.patch"; fi
             printf '\nHubo un intento anterior; si no fue rechazado, sus cambios ya están aplicados. Final del registro:\n' >> tarea.md
             tail -n 60 anterior/tests.log >> tarea.md 2>/dev/null || true
+            if [ "$(cat anterior-arranque/arranca 2>/dev/null)" = no ]; then
+              printf '\nLos tests pasaron pero la app NO levanta con ese cambio. Corregilo. Final del registro del arranque:\n' >> tarea.md
+              tail -n 40 anterior-arranque/arranque.log >> tarea.md 2>/dev/null || true
+            fi
             if [ -s anterior-qa/observaciones.md ]; then
               printf '\nEl QA revisó ese intento. Corregí estas observaciones:\n' >> tarea.md
               cat anterior-qa/observaciones.md >> tarea.md
@@ -149,14 +158,54 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: "intento-${{ inputs.intento }}", path: salida }
 
-  revisar:
-    needs: [programar, verificar]
+  arrancar:
+    needs: verificar
     if: needs.verificar.outputs.ok == 'true'
+    # Máquina limpia: el código del agente que corrieron los tests no puede tocar el script ni el resultado.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions: { contents: read }
+    outputs:
+      arranca: ${{ steps.fin.outputs.arranca }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.partida }}", path: proyecto, persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: "programado-${{ inputs.intento }}", path: salida }
+      - name: Aplicar el parche
+        working-directory: proyecto
+        run: git apply --index ../salida/cambio.patch
+      - name: Levantar la app
+        id: levantar
+        if: hashFiles('proyecto/.github/stork/levantar.sh') != ''
+        continue-on-error: true
+        timeout-minutes: 10
+        working-directory: proyecto
+        run: |
+          set -o pipefail
+          mkdir -p ../arranque
+          env -u GITHUB_OUTPUT -u GITHUB_ENV -u GITHUB_PATH bash .github/stork/levantar.sh 2>&1 | tee ../arranque/arranque.log
+      - id: fin
+        env: { RESULTADO: "${{ steps.levantar.outcome }}" }
+        run: |
+          mkdir -p arranque
+          case "$RESULTADO" in success) v=si ;; skipped) v="" ;; *) v=no ;; esac
+          if [ -n "$v" ]; then echo "$v" > arranque/arranca; else touch arranque/sin-script; fi
+          echo "arranca=$v" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with: { name: "arranque-${{ inputs.intento }}", path: arranque }
+
+  revisar:
+    needs: [programar, verificar, arrancar]
+    # Corre aunque falle `arrancar`: sin un arranque comprobado, el veredicto es no-arranca.
+    if: ${{ !cancelled() && needs.verificar.outputs.ok == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions: { contents: read }
     outputs:
       veredicto: ${{ steps.fin.outputs.veredicto }}
+    env:
+      NO_ARRANCA: ${{ needs.arrancar.result != 'success' || needs.arrancar.outputs.arranca == 'no' }}
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ inputs.partida }}", path: proyecto, persist-credentials: false }
@@ -178,13 +227,13 @@ jobs:
             echo "bloqueado=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Instalar Claude Code
-        if: steps.estado.outputs.bloqueado != 'true'
+        if: steps.estado.outputs.bloqueado != 'true' && env.NO_ARRANCA != 'true'
         continue-on-error: true
         run: |
           curl -fsSL https://claude.ai/install.sh | bash -s stable
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Revisar
-        if: steps.estado.outputs.bloqueado != 'true'
+        if: steps.estado.outputs.bloqueado != 'true' && env.NO_ARRANCA != 'true'
         continue-on-error: true   # si el QA falla, el PR sale en borrador "sin revisar"
         timeout-minutes: 15
         working-directory: proyecto
@@ -200,7 +249,9 @@ jobs:
           BLOQUEADO: ${{ steps.estado.outputs.bloqueado }}
         run: |
           mkdir -p revision
-          if [ "$BLOQUEADO" = true ]; then
+          if [ "$NO_ARRANCA" = true ]; then
+            v=no-arranca
+          elif [ "$BLOQUEADO" = true ]; then
             v=omitido
           else
             v=$(python3 motor/scripts/veredicto.py revision/qa.json revision/observaciones.md)

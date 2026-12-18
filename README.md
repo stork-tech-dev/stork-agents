@@ -10,6 +10,10 @@ El PR muestra cuánto consumió cada corrida. Resumen de las últimas: `python3 
 
 Etiquetá de a uno: GitHub guarda una sola corrida en espera por proyecto y cancela las demás.
 
+## La app tiene que levantar
+
+Si el proyecto tiene `.github/stork/levantar.sh`, después de los tests se corre en una máquina limpia (10 minutos, sin secretos). Código 0 es que levantó. Si no, el agente lo corrige con el registro; si nunca levanta, el PR sale en borrador con riesgo alto.
+
 ## Supervisor
 
 Si una tarea no pasa los tests en dos intentos, o el QA sigue observando, Opus la analiza en solo lectura. Si puede resolverse, hay un último desarrollo con Sonnet, con tests y QA. Si falta algo tuyo, lo dice en el PR o en el issue. Entra una sola vez por tarea.

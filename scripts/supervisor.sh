@@ -16,6 +16,10 @@ pedido="$(mktemp)"
     head -c 100000 "$corridas/programado-$n/cambio.patch" 2>/dev/null || true
     printf '\n```\n\n### Final del registro de tests\n\n'
     tail -n 60 "$corridas/intento-$n/tests.log" 2>/dev/null || true
+    if [ "$(cat "$corridas/arranque-$n/arranca" 2>/dev/null)" = no ]; then
+      printf '\nLos tests pasaron pero la app NO levantó con este intento. Final del registro:\n'
+      tail -n 40 "$corridas/arranque-$n/arranque.log" 2>/dev/null || true
+    fi
     printf '\n### Observaciones del QA\n\n'
     cat "$corridas/revision-$n/observaciones.md" 2>/dev/null || printf 'ninguna\n'
   done

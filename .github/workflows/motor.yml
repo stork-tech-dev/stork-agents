@@ -191,7 +191,8 @@ jobs:
     needs: [inicio, primero]
     if: >-
       needs.primero.outputs.ok != 'true' ||
-      needs.primero.outputs.veredicto == 'observaciones'
+      needs.primero.outputs.veredicto == 'observaciones' ||
+      needs.primero.outputs.veredicto == 'no-arranca'
     uses: ./.github/workflows/intento.yml
     with:
       intento: "2"
@@ -278,6 +279,7 @@ jobs:
     permissions: { contents: write, pull-requests: write, issues: write }
     outputs:
       borrador: ${{ steps.pub.outputs.borrador }}
+      no_arranca: ${{ steps.pub.outputs.no_arranca }}
     env:
       GH_TOKEN: ${{ github.token }}
       NUMERO: ${{ github.event.issue.number }}
@@ -305,6 +307,9 @@ jobs:
           set -eo pipefail
           decision=$(python3 ../motor/scripts/decidir.py "$OK1" "$V1" "$OK2" "$V2" "$OK3" "$V3")
           read -r n en_borrador <<< "$decision"
+          veredictos=("$V1" "$V2" "$V3")
+          no_arranca=no; if [ "${veredictos[$((n-1))]}" = no-arranca ]; then no_arranca=si; fi
+          echo "no_arranca=$no_arranca" >> "$GITHUB_OUTPUT"
           echo "borrador=$en_borrador" >> "$GITHUB_OUTPUT"
           # El parche se toma de antes de los tests, que podrían haber reescrito intento-N.
           git apply --index "../corridas/programado-$n/cambio.patch"
@@ -342,6 +347,7 @@ jobs:
     outputs:
       fin: ${{ steps.parte.outputs.fin }}
       borrador: ${{ steps.parte.outputs.borrador }}
+      no_arranca: ${{ steps.parte.outputs.no_arranca }}
     env:
       GH_TOKEN: ${{ github.token }}
       NUMERO: ${{ github.event.issue.number || github.event.inputs.issue }}
@@ -368,12 +374,16 @@ jobs:
           set -eo pipefail
           decision=$(python3 ../motor/scripts/decidir.py "$OK1" "$V1" "$OK2" "$V2" "$OK3" "$V3")
           read -r n en_borrador <<< "$decision"
+          veredictos=("$V1" "$V2" "$V3")
+          no_arranca=no; if [ "${veredictos[$((n-1))]}" = no-arranca ]; then no_arranca=si; fi
+          echo "no_arranca=$no_arranca" >> "$GITHUB_OUTPUT"
           git apply --index "../corridas/programado-$n/cambio.patch"
           git diff --cached --raw --no-renames | python3 ../motor/scripts/validar.py
           git diff --cached --name-only > ../archivos.txt
           python3 ../motor/scripts/informe.py ../corridas "$n" ../archivos.txt > ../parte.md
           qa=aprobado
           if [ "$en_borrador" = si ]; then qa=$(cat "../corridas/revision-$n/veredicto" 2>/dev/null || echo sin-revisar); fi
+          if [ "$no_arranca" = si ]; then qa=no-arranca; fi
           sup=no; if [ -f ../corridas/supervisor/supervisor.json ]; then sup=si; fi
           python3 ../motor/scripts/plan.py mensaje ../corridas/tarea/plan.json "$NUMERO" "$qa" "$sup" ../parte.md > ../mensaje.txt
           rama="agent/$NUMERO"
@@ -408,7 +418,9 @@ jobs:
             if [ "$borrador" = no ]; then gh pr ready "$rama"; fi
           fi
           if [ "$qa" != aprobado ]; then
-            gh issue comment "$NUMERO" --body "Plan frenado: la parte $k quedó sin aprobar por el QA. Revisá el PR; con \`ok\` sigue la siguiente."
+            motivo="quedó sin aprobar por el QA"
+            if [ "$qa" = no-arranca ]; then motivo="quedó sin levantar la app"; fi
+            gh issue comment "$NUMERO" --body "Plan frenado: la parte $k $motivo. Revisá el PR; con \`ok\` sigue la siguiente."
             gh issue edit "$NUMERO" --add-label bloqueada
           fi
 
@@ -565,6 +577,7 @@ jobs:
       MODO: ${{ inputs.merge_auto }}
       PLAN: ${{ needs.inicio.outputs.modo == 'parte' }}
       SUPERVISOR: ${{ needs.supervisor.result == 'success' }}
+      NO_ARRANCA: ${{ needs.publicar.outputs.no_arranca == 'si' || needs.publicar_parte.outputs.no_arranca == 'si' }}
     steps:
       # Las reglas del proyecto se leen de la rama base, nunca de la del agente.
       - uses: actions/checkout@v4
@@ -582,6 +595,7 @@ jobs:
           if [ "$borrador" = true ]; then banderas="$banderas --borrador"; fi
           if [ "$SUPERVISOR" = true ]; then banderas="$banderas --supervisor"; fi
           if [ "$PLAN" = true ]; then banderas="$banderas --plan"; fi
+          if [ "$NO_ARRANCA" = true ]; then banderas="$banderas --no-arranca"; fi
           if [ -f proyecto/.github/stork/riesgo.json ]; then banderas="$banderas --extras proyecto/.github/stork/riesgo.json"; fi
           # shellcheck disable=SC2086  # las banderas se separan a propósito
           python3 motor/scripts/riesgo.py evaluar archivos.json $banderas > resultado.json
