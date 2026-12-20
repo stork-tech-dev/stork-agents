@@ -99,7 +99,9 @@ def leer(texto):
 
 
 def especificacion(d):
-    lineas = ["## Ficha aprobada", "", f"Qué se pide: {d['que']}", "", "Criterios de prueba:"] + [f"- {x}" for x in d["prueba"]]
+    criterios = [f"- C{i}: {x}" for i, x in enumerate(d["prueba"], 1)]
+    lineas = ["## Ficha aprobada", "", f"Qué se pide: {d['que']}", "",
+              "Criterios de prueba (cada uno tiene que tener su test):"] + criterios
     if d["alcance"]:
         lineas += ["", "Alcance estimado: " + ", ".join(d["alcance"])]
     return "\n".join(lineas)

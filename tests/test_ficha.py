@@ -103,8 +103,15 @@ class Aprobar(unittest.TestCase):
         self.assertEqual((self.dir / "pedido/titulo").read_text(encoding="utf-8"), "Título\n")
         cuerpo = (self.dir / "pedido/cuerpo").read_text(encoding="utf-8")
         self.assertTrue(cuerpo.startswith("Cuerpo\ncon línea\n\n## Ficha aprobada"))
-        self.assertIn("- El README termina con la nota", cuerpo)
+        self.assertIn("- C1: El README termina con la nota", cuerpo)
         self.assertIn("Alcance estimado: README.md", cuerpo)
+
+    def test_los_criterios_van_numerados_en_orden(self):
+        datos = {**BASE, "prueba": ["Primero", "Segundo", "Tercero"]}
+        texto = ficha.especificacion(datos)
+        self.assertIn("- C1: Primero\n- C2: Segundo\n- C3: Tercero", texto)
+        self.assertIn("cada uno tiene que tener su test", texto)
+        self.assertIn("Qué se pide: Agregar una nota al README", texto)
 
     def test_sonnet_escala_a_opus(self):
         c = ficha.comentario(ficha.construir(BASE, TITULO, CUERPO, "dev:sonnet"))
