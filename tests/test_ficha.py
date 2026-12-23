@@ -27,6 +27,24 @@ class Validar(unittest.TestCase):
         sin = {k: v for k, v in BASE.items() if k != "grande"}
         self.assertFalse(ficha.validar(json.dumps(sin))["grande"])
 
+    def test_una_duda_demasiado_larga_se_recorta_y_no_tira_la_ficha(self):
+        larga = "¿" + "x" * 400 + "?"
+        dudas = ficha.validar(json.dumps(con_cambios(dudas=["corta", larga])))["dudas"]
+        self.assertEqual(dudas[0], "corta")
+        self.assertEqual(len(dudas[1]), 300)
+        self.assertTrue(dudas[1].startswith("¿xxx") and dudas[1].endswith("…"))
+
+    def test_una_duda_de_300_no_se_toca_y_una_vacia_sigue_rechazada(self):
+        justa = "x" * 300
+        self.assertEqual(ficha.validar(json.dumps(con_cambios(dudas=[justa])))["dudas"], [justa])
+        with self.assertRaises(ValueError):
+            ficha.validar(json.dumps(con_cambios(dudas=[""])))
+
+    def test_lo_demas_largo_sigue_rechazado(self):
+        for malo in (con_cambios(prueba=["x" * 301]), con_cambios(alcance=["x" * 201]), con_cambios(que="x" * 1501)):
+            with self.assertRaises(ValueError):
+                ficha.validar(json.dumps(malo))
+
     def test_rechaza_lo_invalido(self):
         for malo in ("no es json", "[]", json.dumps(con_cambios(que="")), json.dumps(con_cambios(que="x" * 1501)),
                      json.dumps(con_cambios(prueba=[])), json.dumps(con_cambios(prueba=["a"] * 9)),

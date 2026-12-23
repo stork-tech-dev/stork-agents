@@ -22,22 +22,25 @@ def huella(titulo, cuerpo):
     return hashlib.sha256(f"{normalizar(titulo)}\n{normalizar(cuerpo)}".encode()).hexdigest()[:16]
 
 
-def _texto(valor, maximo, campo, una_linea=False):
+def _texto(valor, maximo, campo, una_linea=False, recortar=False):
     if not isinstance(valor, str):
         raise ValueError(f"{campo}: formato inválido")
     limpio = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]+", " ", valor)
     limpio = re.sub(r"sk-ant-[A-Za-z0-9_-]+", "[token oculto]", limpio).strip()
     if una_linea:
         limpio = " ".join(limpio.split())
+    if recortar and len(limpio) > maximo:
+        limpio = limpio[:maximo - 1].rstrip() + "…"
     if not limpio or len(limpio) > maximo:
         raise ValueError(f"{campo} vacío o demasiado largo")
     return limpio
 
 
-def _lista(valor, minimo, maximo, largo, campo):
+def _lista(valor, minimo, maximo, largo, campo, recortar=False):
+    """`recortar` es solo para texto que no cambia de sentido si se acorta (las dudas); los criterios y las rutas se rechazan."""
     if not isinstance(valor, list) or not minimo <= len(valor) <= maximo:
         raise ValueError(f"{campo}: tiene que tener de {minimo} a {maximo} elementos")
-    return [_texto(x, largo, campo, True) for x in valor]
+    return [_texto(x, largo, campo, True, recortar) for x in valor]
 
 
 def _campos(d):
@@ -51,7 +54,7 @@ def _campos(d):
     if not isinstance(grande, bool):
         raise ValueError("grande tiene que ser verdadero o falso")
     return {"que": _texto(d.get("que"), 1500, "que"), "prueba": _lista(d.get("prueba"), 1, 8, 300, "prueba"),
-            "dudas": _lista(d.get("dudas", []), 0, 6, 300, "dudas"), "alcance": _lista(d.get("alcance", []), 0, 15, 200, "alcance"),
+            "dudas": _lista(d.get("dudas", []), 0, 6, 300, "dudas", recortar=True), "alcance": _lista(d.get("alcance", []), 0, 15, 200, "alcance"),
             "complejidad": d["complejidad"], "sugerido": d["sugerido"], "grande": grande}
 
 
