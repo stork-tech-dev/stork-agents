@@ -7,6 +7,7 @@ on:
       anterior: { type: string, default: "" }   # intento desde el que se sigue; "" o "0" = desde la base
       partida: { type: string, required: true }   # commit sobre el que se programa
       base: { type: string, required: true }      # commit desde el que se prepara el entorno
+      red_restringida: { type: boolean, default: false }   # sandbox de Claude Code sin red para el agente
     secrets:
       claude_token: { required: true }
     outputs:
@@ -92,15 +93,19 @@ jobs:
           DISABLE_AUTOUPDATER: "1"
           BASH_DEFAULT_TIMEOUT_MS: "600000"
           MODELO: ${{ inputs.modelo }}
+          RED: ${{ inputs.red_restringida }}
         run: |
           mkdir -p ../salida
           # En una variable para que una cabecera inválida frene el paso.
           guias="$(python3 ../motor/scripts/skills.py todas ../guias.txt .github/stork/skills)"
+          red=()
+          if [ "$RED" = true ]; then red=(--settings ../motor/config/sandbox.json); fi
           claude -p "$(cat ../tarea.md)" \
             --model "$MODELO" --max-turns 40 --output-format json \
             --append-system-prompt "$(cat ../motor/prompt/agente.md; cat .github/stork/tests.md 2>/dev/null || true)$guias" \
             --allowedTools Read Edit Write Glob Grep Bash \
             --disallowedTools WebFetch WebSearch "Read(//proc/**)" \
+            "${red[@]}" \
             > ../salida/claude.json || echo "El agente terminó con error"
           if [ ! -s ../salida/claude.json ]; then
             echo "::error::Claude Code no devolvió nada; revisar el registro de este paso."

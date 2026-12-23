@@ -80,6 +80,10 @@ Cuesta cerca de US$ 0,50 equivalentes por revisión y suma unos 3 a 4 minutos an
 
 Las tareas sueltas comparten una cola de a una, y GitHub guarda una sola pendiente: si llegan dos mientras corre otra, la primera se cancela sin ejecutar pasos. La corrida que la desplazó lo detecta en `cupo`: deja un comentario `stork-perdida` en el issue y avisa por Telegram con botones Reintentar y Descartar. Si cancelás una corrida a mano y no relanzás esa tarea, también avisa.
 
+## Red del agente
+
+Con `red_restringida: true` en el workflow del proyecto, el agente que programa corre dentro del sandbox de Claude Code (`config/sandbox.json`): sin dominios permitidos, sin escape para comandos fuera del sandbox y, si el sandbox no puede arrancar, el agente no corre. Las dependencias se instalan antes en `preparar.sh`, así que no hace falta red. No cubre los trabajos `verificar` y `arrancar`, que ejecutan el código del agente con red. Por defecto está apagada.
+
 ## Sumar un proyecto
 1. `.github/stork/tests.sh`: corre los tests para verificar (puede usar Docker).
    Opcionales, para que el agente pueda probar mientras programa: `preparar.sh` (arma el entorno) y `tests.md` (cómo correr los tests sin Docker).

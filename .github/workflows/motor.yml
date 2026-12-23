@@ -6,6 +6,7 @@ on:
       merge_auto: { type: string, default: sombra }   # apagado | sombra | activo
       ficha: { type: boolean, default: false }   # los encargos pasan por una ficha que aprobás antes de construir
       revision_profunda: { type: boolean, default: false }   # cuatro revisores y un aprobador sobre los cambios de riesgo alto
+      red_restringida: { type: boolean, default: false }   # el agente que programa corre en el sandbox de Claude Code, sin red
     secrets:
       claude_token: { required: true }
       telegram_token: { required: false }
@@ -218,6 +219,7 @@ jobs:
       modelo: ${{ needs.inicio.outputs.modelo1 }}
       partida: ${{ needs.inicio.outputs.partida }}
       base: ${{ needs.inicio.outputs.base }}
+      red_restringida: ${{ inputs.red_restringida }}
     secrets: { claude_token: "${{ secrets.claude_token }}" }
 
   segundo:
@@ -233,6 +235,7 @@ jobs:
       modelo: ${{ needs.inicio.outputs.modelo2 }}
       partida: ${{ needs.inicio.outputs.partida }}
       base: ${{ needs.inicio.outputs.base }}
+      red_restringida: ${{ inputs.red_restringida }}
     secrets: { claude_token: "${{ secrets.claude_token }}" }
 
   supervisor:
@@ -300,6 +303,7 @@ jobs:
       anterior: ${{ needs.supervisor.outputs.anterior }}
       partida: ${{ needs.inicio.outputs.partida }}
       base: ${{ needs.inicio.outputs.base }}
+      red_restringida: ${{ inputs.red_restringida }}
     secrets: { claude_token: "${{ secrets.claude_token }}" }
 
   publicar:
