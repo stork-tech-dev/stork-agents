@@ -4,7 +4,7 @@ import re
 import sys
 
 ETIQUETAS = {"plan": "Plan para revisar", "pr": "PR listo", "borrador": "PR en borrador", "bloqueada": "Bloqueada",
-             "sombra_bajo": "Riesgo bajo: lo habría fusionado solo", "riesgo_alto": "Decidí vos", "fusionada": "Fusionada sola", "ficha": "Ficha para revisar"}
+             "sombra_bajo": "Riesgo bajo: lo habría fusionado solo", "riesgo_alto": "Decidí vos", "fusionada": "Fusionada sola", "ficha": "Ficha para revisar", "perdida": "Tarea perdida de la cola"}
 
 
 FRASE_REVISION = re.compile(r"Revisión( incompleta)?(: \d+ graves?, \d+ medias?, \d+ bajas?)?")
@@ -22,7 +22,8 @@ def mensaje(evento, numero, titulo, url, motivos="", revision=""):
 
 ACCIONES = {"plan": [("Ejecutar", "e"), ("Descartar", "d")], "pr": [("Mergear", "m")],
             "borrador": [], "bloqueada": [("Reintentar", "r"), ("Descartar", "d")],
-            "sombra_bajo": [("Mergear", "m")], "riesgo_alto": [("Mergear", "m")], "fusionada": [], "ficha": [("Aprobar", "a"), ("Descartar", "d")]}
+            "sombra_bajo": [("Mergear", "m")], "riesgo_alto": [("Mergear", "m")], "fusionada": [], "ficha": [("Aprobar", "a"), ("Descartar", "d")],
+            "perdida": [("Reintentar", "r"), ("Descartar", "d")]}
 
 
 def botones(evento, repo_id, numero, url, sha=""):

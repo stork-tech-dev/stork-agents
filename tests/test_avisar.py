@@ -49,6 +49,13 @@ class Avisar(unittest.TestCase):
             for b in fila:
                 self.assertLessEqual(len(b.get("callback_data", "").encode()), 64)
 
+    def test_tarea_perdida(self):
+        self.assertEqual(mensaje("perdida", "66", "Prueba", "https://x/66"),
+                         "Tarea perdida de la cola: #66 Prueba\nhttps://x/66")
+        filas = botones("perdida", "77", "66", "https://x/66")["inline_keyboard"]
+        self.assertEqual([(b["text"], b.get("callback_data") or b["url"]) for b in filas[0]],
+                         [("Reintentar", "r:77:66:"), ("Descartar", "d:77:66:"), ("Ver", "https://x/66")])
+
 
 class Riesgo(unittest.TestCase):
     def test_sombra_bajo(self):
