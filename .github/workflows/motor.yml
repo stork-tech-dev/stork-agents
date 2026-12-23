@@ -21,8 +21,38 @@ jobs:
       (github.event_name == 'workflow_dispatch' &&
        (github.actor == 'github-actions[bot]' || github.actor == github.repository_owner))
     runs-on: ubuntu-24.04
-    permissions: { actions: read }
+    permissions: { actions: read, issues: write }
     steps:
+      - uses: actions/checkout@v4
+        with: { repository: stork-tech-dev/stork-agents, path: motor, persist-credentials: false }
+      - name: Avisar de tareas perdidas
+        continue-on-error: true   # el aviso es un extra: nunca rompe la corrida
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_ID: ${{ github.repository_id }}
+          TOKEN: ${{ secrets.telegram_token }}
+          CHAT: ${{ secrets.telegram_chat }}
+        run: |
+          gh run list --repo "$GITHUB_REPOSITORY" --workflow stork.yml --created ">=$(date -u -d yesterday +%F)" \
+            --limit 100 --json databaseId,conclusion,displayTitle,createdAt > corridas.json
+          python3 motor/scripts/perdidas.py candidatas corridas.json | while read -r id numero; do
+            datos=$(gh issue view "$numero" --repo "$GITHUB_REPOSITORY" --json state,title,comments)
+            [ "$(jq -r .state <<<"$datos")" = OPEN ] || continue
+            jq -e --arg m "stork-perdida:$id -->" '[.comments[].body | contains($m)] | any' <<<"$datos" >/dev/null && continue
+            python3 motor/scripts/perdidas.py comentario "$id" > comentario.md
+            gh issue comment "$numero" --repo "$GITHUB_REPOSITORY" --body-file comentario.md
+            [ -n "$TOKEN" ] && [ -n "$CHAT" ] || continue
+            titulo=$(jq -r .title <<<"$datos")
+            url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/issues/$numero"
+            texto=$(python3 motor/scripts/avisar.py perdida "$numero" "$titulo" "$url")
+            botones=$(python3 motor/scripts/avisar.py botones perdida "$REPO_ID" "$numero" "$url")
+            # El token entra por la entrada estándar de curl, no por los argumentos.
+            printf 'url = "https://api.telegram.org/bot%s/sendMessage"\n' "$TOKEN" |
+              curl -sS --fail --max-time 20 -K - \
+                --data-urlencode "chat_id=$CHAT" --data-urlencode "text=$texto" \
+                --data-urlencode "disable_web_page_preview=true" \
+                --data-urlencode "reply_markup=$botones" >/dev/null
+          done
       - name: Controlar el máximo diario
         env:
           GH_TOKEN: ${{ github.token }}

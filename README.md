@@ -76,6 +76,10 @@ Es informativa: no cambia el riesgo, no reintenta al agente y no decide nada. El
 
 Cuesta cerca de US$ 0,50 equivalentes por revisión y suma unos 3 a 4 minutos antes del aviso.
 
+## Tareas perdidas de la cola
+
+Las tareas sueltas comparten una cola de a una, y GitHub guarda una sola pendiente: si llegan dos mientras corre otra, la primera se cancela sin ejecutar pasos. La corrida que la desplazó lo detecta en `cupo`: deja un comentario `stork-perdida` en el issue y avisa por Telegram con botones Reintentar y Descartar. Si cancelás una corrida a mano y no relanzás esa tarea, también avisa.
+
 ## Sumar un proyecto
 1. `.github/stork/tests.sh`: corre los tests para verificar (puede usar Docker).
    Opcionales, para que el agente pueda probar mientras programa: `preparar.sh` (arma el entorno) y `tests.md` (cómo correr los tests sin Docker).
