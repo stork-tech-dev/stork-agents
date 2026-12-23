@@ -82,10 +82,14 @@ Las tareas sueltas comparten una cola de a una, y GitHub guarda una sola pendien
 
 ## Red del agente
 
-Con `red_restringida: true` en el workflow del proyecto, el agente que programa corre dentro del sandbox de Claude Code (`config/sandbox.json`): sin dominios permitidos, sin escape para comandos fuera del sandbox y, si el sandbox no puede arrancar, el agente no corre. Las dependencias se instalan antes en `preparar.sh`, así que no hace falta red. No cubre los trabajos `verificar` y `arrancar`, que ejecutan el código del agente con red. Por defecto está apagada.
+Con `red_restringida: true` en el workflow del proyecto, el agente que programa corre dentro del sandbox de Claude Code (`config/sandbox.json`): sin dominios permitidos, sin escape para comandos fuera del sandbox y, si el sandbox no puede arrancar, el agente no corre. Las dependencias se instalan antes en `preparar.sh`, así que no hace falta red. Por defecto está apagada.
+
+`verificar` y `arrancar` ejecutan el código que escribió el agente, y el motor no puede imponerles el sandbox: dependen de los scripts del proyecto. Regla para cada proyecto: **el código del agente corre sin internet**. En `tests.sh` y `levantar.sh`, los contenedores donde corren los tests y la app van en una red `docker network create --internal` (o `--network none`); la base de datos no necesita internet. Los scripts del proyecto los trae el commit de partida, no el parche, y un parche que toque `.github/` se rechaza, así que el agente no puede aflojarlos.
+
+Riesgo conocido: `docker build` y la instalación de dependencias sí usan red, y el agente puede cambiar `requirements.txt` o `package.json`. El motor marca «Cambia dependencias» como riesgo alto, pero la construcción ocurre antes de que alguien mire el PR. Antes de un repo privado de un tercero, conviene rechazar esos archivos cuando `red_restringida` esté prendida.
 
 ## Sumar un proyecto
-1. `.github/stork/tests.sh`: corre los tests para verificar (puede usar Docker).
+1. `.github/stork/tests.sh`: corre los tests para verificar (puede usar Docker). El código del agente tiene que correr sin internet (red `--internal`; ver «Red del agente»).
    Opcionales, para que el agente pueda probar mientras programa: `preparar.sh` (arma el entorno) y `tests.md` (cómo correr los tests sin Docker).
 2. `.github/workflows/stork.yml`: copiar el de Gestion-base.
 3. Secreto `CLAUDE_CODE_OAUTH_TOKEN`, etiquetas `dev`, `dev:sonnet`, `bloqueada` y permiso para que Actions abra PRs.
