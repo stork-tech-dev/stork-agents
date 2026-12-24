@@ -6,15 +6,15 @@ import sys
 from pathlib import Path
 
 from informe import tabla
+from respuesta import objeto_json
 
 MARCA = "<!-- stork-plan:"
 CAMPOS = {"titulo": 100, "instrucciones": 4000, "listo": 500}
 
 
 def validar_plan(texto):
-    bloque = re.search(r"```(?:json)?[ \t]*\n(.*)\n```", texto, re.S)
     try:
-        partes = json.loads(bloque.group(1) if bloque else texto)["partes"]
+        partes = objeto_json(texto)["partes"]
     except (ValueError, TypeError, KeyError):
         raise ValueError("La respuesta no es un plan en JSON") from None
     if not isinstance(partes, list) or not 2 <= len(partes) <= 5:

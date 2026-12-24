@@ -8,6 +8,8 @@ import re
 import sys
 from pathlib import Path
 
+from respuesta import objeto_json
+
 MARCA = "<!-- stork-ficha:"
 COMPLEJIDAD = ("baja", "media", "alta")
 MODELOS = ("haiku", "sonnet")
@@ -59,9 +61,8 @@ def _campos(d):
 
 
 def validar(texto):
-    bloque = re.search(r"```(?:json)?[ \t]*\n(.*)\n```", texto, re.S)
     try:
-        datos = json.loads(bloque.group(1) if bloque else texto)
+        datos = objeto_json(texto)
     except (ValueError, TypeError):
         raise ValueError("La respuesta no es una ficha en JSON") from None
     return _campos(datos)
