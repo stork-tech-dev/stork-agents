@@ -26,8 +26,10 @@ def validar_plan(texto):
         parte = {}
         for campo, maximo in CAMPOS.items():
             valor = p.get(campo)
-            if not isinstance(valor, str) or not valor.strip() or len(valor) > maximo:
-                raise ValueError(f"Parte {i}: {campo} vacío o demasiado largo")
+            if not isinstance(valor, str) or not valor.strip():
+                raise ValueError(f"Parte {i}: {campo} vacío")
+            if len(valor) > maximo:
+                raise ValueError(f"Parte {i}: {campo} demasiado largo ({len(valor)} de {maximo} caracteres)")
             parte[campo] = re.sub(r"sk-ant-[A-Za-z0-9_-]+", "[token oculto]", valor.strip())
         if "\n" in parte["titulo"]:
             raise ValueError(f"Parte {i}: el título tiene que ser de una línea")

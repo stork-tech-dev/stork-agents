@@ -33,6 +33,14 @@ class Plan(unittest.TestCase):
             with self.assertRaises(ValueError, msg=texto):
                 plan.validar_plan(texto)
 
+    def test_el_rechazo_dice_que_campo_y_cuanto_se_paso(self):
+        largo = json.dumps({"partes": [parte(), parte(instrucciones="x" * 4321)]})
+        with self.assertRaisesRegex(ValueError, r"Parte 2: instrucciones demasiado largo \(4321 de 4000 caracteres\)"):
+            plan.validar_plan(largo)
+        vacio = json.dumps({"partes": [parte(), parte(listo=" ")]})
+        with self.assertRaisesRegex(ValueError, "Parte 2: listo vacío"):
+            plan.validar_plan(vacio)
+
     def test_comentario_ida_y_vuelta(self):
         partes = [parte(instrucciones="Usar `-->` y\n```\ncódigo\n```"), parte()]
         cuerpo = plan.comentario(partes)

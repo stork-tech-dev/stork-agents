@@ -28,5 +28,12 @@ class LaFichaDiceSusLimites(unittest.TestCase):
         self.assertIn("300 caracteres como máximo", texto.split("- prueba:")[1].split("- dudas:")[0])
 
 
+class ElArquitectoDiceSusLimites(unittest.TestCase):
+    def test_el_prompt_del_arquitecto_nombra_los_topes_de_cada_parte(self):
+        texto = (PROMPT / "arquitecto.md").read_text(encoding="utf-8")
+        for tope in ("hasta 100 caracteres", "hasta 4000 caracteres", "listo hasta 500"):
+            self.assertIn(tope, texto)
+
+
 if __name__ == "__main__":
     unittest.main()
