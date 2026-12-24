@@ -20,5 +20,13 @@ class SinTestsParaDocumentacion(unittest.TestCase):
         self.assertIn("agregó un archivo de tests cuando se pidió tocar solo el README", texto)
 
 
+class LaFichaDiceSusLimites(unittest.TestCase):
+    """Los criterios no se pueden recortar sin cambiar de sentido, así que el analista tiene que conocer el tope: si no, la ficha se rechaza."""
+
+    def test_el_prompt_de_la_ficha_nombra_el_tope_de_cada_criterio(self):
+        texto = (PROMPT / "ficha.md").read_text(encoding="utf-8")
+        self.assertIn("300 caracteres como máximo", texto.split("- prueba:")[1].split("- dudas:")[0])
+
+
 if __name__ == "__main__":
     unittest.main()
