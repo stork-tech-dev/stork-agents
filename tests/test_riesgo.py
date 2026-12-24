@@ -42,6 +42,29 @@ class Reglas(unittest.TestCase):
             self.assertEqual(r["nivel"], "alto", ruta)
             self.assertIn("Toca autenticación, permisos o secretos", r["motivos"])
 
+    def test_los_tests_y_la_documentacion_de_seguridad_no_cuentan_como_seguridad(self):
+        # Caso real de la tarea #93: tests de login y la spec de auth marcaban riesgo alto sin poder cambiar el comportamiento.
+        for ruta in ("backend/tests/test_auth_service.py", "modulos/02_auth_usuarios.md", "docs/login.md", "tests/auth/test_x.py",
+                     "web/login.test.js", "src/permisos.spec.ts", "docs/seguridad/politica.rst", "README.md"):
+            r = self.nivel([f(ruta), f("tests/test_util.py")])
+            self.assertNotIn("Toca autenticación, permisos o secretos", r["motivos"], ruta)
+
+    def test_el_codigo_de_seguridad_sigue_marcando_aunque_vaya_con_tests_y_docs(self):
+        r = self.nivel([f("backend/app/services/auth.py"), f("backend/tests/test_auth_service.py"), f("modulos/02_auth_usuarios.md")])
+        self.assertEqual(r["nivel"], "alto")
+        self.assertIn("Toca autenticación, permisos o secretos", r["motivos"])
+
+    def test_mover_codigo_de_seguridad_a_una_carpeta_de_tests_no_lo_esconde(self):
+        r = self.nivel([f("tests/auth_helper.py", estado="renamed", previous_filename="app/auth.py"), f("tests/test_util.py")])
+        self.assertIn("Toca autenticación, permisos o secretos", r["motivos"])
+
+    def test_borrar_un_test_de_seguridad_sigue_siendo_alto(self):
+        r = self.nivel([f("tests/test_auth.py", 0, 20, "removed"), f("app/util.py")])
+        self.assertEqual(r["nivel"], "alto")
+
+    def test_un_manifiesto_de_dependencias_no_es_documentacion(self):
+        self.assertIn("Cambia dependencias", self.nivel([f("requirements.txt"), f("tests/test_x.py")])["motivos"])
+
     def test_no_confunde_palabras_parecidas(self):
         self.assertEqual(self.nivel(CODIGO_Y_TEST + [f("app/author.py")])["nivel"], "bajo")
 

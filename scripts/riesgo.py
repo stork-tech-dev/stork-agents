@@ -49,6 +49,11 @@ def cargar_extras(texto):
     return datos, None
 
 
+def _inocua(ruta):
+    """Documentación (salvo manifiestos de dependencias) o pruebas: archivos que la app no ejecuta."""
+    return bool((DOC.search(ruta) and not DEPENDENCIAS.search(ruta)) or TEST.search(ruta))
+
+
 def _numero(x):
     return x if isinstance(x, int) and not isinstance(x, bool) and x >= 0 else 10 ** 6
 
@@ -76,7 +81,9 @@ def evaluar(archivos, borrador=False, supervisor=False, plan=False, extras=None,
     propios = [re.compile(p, re.IGNORECASE) for p in extras.get("alto", [])]
     if any(BASE_DATOS.search(r) for r in rutas):
         motivos.append("Toca la base de datos (migraciones o esquema)")
-    if any(SEGURIDAD.search(r) for r in rutas):
+    # Una prueba o un texto de documentación no cambian lo que hace la app: que se llamen «auth» o «login» no los vuelve sensibles.
+    # Borrar tests y tocar código sin tests siguen siendo riesgo alto por sus propias reglas.
+    if any(SEGURIDAD.search(r) and not _inocua(r) for r in rutas):
         motivos.append("Toca autenticación, permisos o secretos")
     if any(DEPENDENCIAS.search(r) for r in rutas):
         motivos.append("Cambia dependencias")
