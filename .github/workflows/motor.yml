@@ -616,7 +616,8 @@ jobs:
       NUMERO: ${{ github.event.issue.number || github.event.inputs.issue }}
       MODO: ${{ inputs.merge_auto }}
       PLAN: ${{ needs.inicio.outputs.modo == 'parte' }}
-      SUPERVISOR: ${{ needs.supervisor.result == 'success' }}
+      # El job termina en success aunque decida que no hace falta; solo si diagnosticó escribe «estado».
+      SUPERVISOR: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.estado != '' }}
       NO_ARRANCA: ${{ needs.publicar.outputs.no_arranca == 'si' || needs.publicar_parte.outputs.no_arranca == 'si' }}
     steps:
       # Las reglas del proyecto se leen de la rama base, nunca de la del agente.
